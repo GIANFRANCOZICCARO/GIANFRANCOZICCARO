@@ -35,6 +35,56 @@ def _terms_from_values(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return [(operator, keyword.strip()) for operator, keyword in rows if keyword.strip()]
 
 
+class _Tooltip:
+    """Piccolo riquadro giallo con una spiegazione, mostrato quando il
+    mouse resta fermo sopra un controllo (con un breve ritardo, per non
+    apparire a ogni passaggio veloce)."""
+
+    def __init__(self, widget: tk.Widget, text: str, delay: int = 450, wraplength: int = 320):
+        self.widget = widget
+        self.text = text
+        self.delay = delay
+        self.wraplength = wraplength
+        self._after_id: str | None = None
+        self._tip: tk.Toplevel | None = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _event=None) -> None:
+        self._cancel()
+        self._after_id = self.widget.after(self.delay, self._show)
+
+    def _cancel(self) -> None:
+        if self._after_id is not None:
+            try:
+                self.widget.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+
+    def _show(self) -> None:
+        if self._tip is not None or not self.text:
+            return
+        x = self.widget.winfo_rootx() + 12
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+        self._tip = tk.Toplevel(self.widget)
+        self._tip.wm_overrideredirect(True)
+        try:
+            self._tip.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self._tip.wm_geometry(f"+{x}+{y}")
+        tk.Label(self._tip, text=self.text, justify="left", background="#ffffe0",
+                 relief="solid", borderwidth=1, wraplength=self.wraplength, padx=6, pady=4).pack()
+
+    def _hide(self, _event=None) -> None:
+        self._cancel()
+        if self._tip is not None:
+            self._tip.destroy()
+            self._tip = None
+
+
 class _QueueWriter:
     """Oggetto file-like: scrive in una coda invece che sul terminale, così
     il testo prodotto da un'operazione in background (che gira in un thread
@@ -66,9 +116,15 @@ class FileClassifierApp:
         self._search_rows: list[dict] = []
         self._query_rows: list[dict] = []
 
+        self._tab_help_text: dict[str, str] = {}
+        self._tab_tip_window: tk.Toplevel | None = None
+        self._tab_tip_index: int | None = None
+
         self._build_top_bar()
         self._notebook = ttk.Notebook(root)
         self._notebook.pack(fill="both", expand=True, padx=6, pady=(0, 4))
+        self._notebook.bind("<Motion>", self._on_notebook_motion)
+        self._notebook.bind("<Leave>", lambda _e: self._hide_tab_tip())
         self._build_tab_dischi()
         self._build_tab_indicizza()
         self._build_tab_classifica()
@@ -96,12 +152,28 @@ class FileClassifierApp:
 
         ttk.Label(frame, text="Database:").pack(side="left")
         self.db_var = tk.StringVar(value=_cli.DEFAULT_DB)
-        ttk.Entry(frame, textvariable=self.db_var, width=55).pack(side="left", padx=4, fill="x", expand=True)
-        ttk.Button(frame, text="Sfoglia...", command=self._choose_db).pack(side="left")
+        self._tip(
+            ttk.Entry(frame, textvariable=self.db_var, width=55),
+            "Il file (.db) dove file-classifier tiene l'archivio di tutto ciò "
+            "che ha indicizzato: percorsi, parole chiave, temi. Di norma non va "
+            "cambiato: vive già dentro la cartella del programma, così funziona "
+            "anche se sposti l'intera cartella su un altro disco o computer.",
+        ).pack(side="left", padx=4, fill="x", expand=True)
+        self._tip(
+            ttk.Button(frame, text="Sfoglia...", command=self._choose_db),
+            "Usa un database diverso da quello di default (es. per tenere "
+            "archivi separati per dischi o scopi diversi).",
+        ).pack(side="left")
 
         ttk.Label(frame, text="  Numero di temi (vuoto = automatico):").pack(side="left")
         self.num_themes_var = tk.StringVar(value="")
-        ttk.Entry(frame, textvariable=self.num_themes_var, width=5).pack(side="left")
+        self._tip(
+            ttk.Entry(frame, textvariable=self.num_themes_var, width=5),
+            "In quanti gruppi/temi dividere i file quando vengono classificati "
+            "(schede Classifica, Dischi, Sincronizza). Lascia vuoto per farlo "
+            "decidere automaticamente in base al numero di file; indica un "
+            "numero solo se vuoi un numero preciso di cartelle/temi.",
+        ).pack(side="left")
 
         status_frame = ttk.Frame(self.root, padding=(6, 2))
         status_frame.pack(fill="x")
@@ -160,6 +232,53 @@ class FileClassifierApp:
     def _register_action_widget(self, widget: tk.Widget) -> tk.Widget:
         self._action_widgets.append(widget)
         return widget
+
+    def _tip(self, widget: tk.Widget, text: str) -> tk.Widget:
+        """Aggiunge un piccolo riquadro di aiuto al passaggio del mouse su
+        'widget', con la spiegazione di cosa fa. Ritorna il widget stesso,
+        per poterla incatenare ad altre chiamate (es. _register_action_widget)."""
+        _Tooltip(widget, text)
+        return widget
+
+    def _set_tab_help(self, tab: tk.Widget, text: str) -> None:
+        """Registra la spiegazione mostrata al passaggio del mouse sul
+        titolo della scheda (le 'voci di menù' della finestra)."""
+        self._tab_help_text[str(tab)] = text
+
+    def _on_notebook_motion(self, event: tk.Event) -> None:
+        try:
+            index = self._notebook.index(f"@{event.x},{event.y}")
+        except tk.TclError:
+            self._hide_tab_tip()
+            return
+        tabs = self._notebook.tabs()
+        if index is None or not (0 <= index < len(tabs)):
+            self._hide_tab_tip()
+            return
+        text = self._tab_help_text.get(tabs[index])
+        if not text:
+            self._hide_tab_tip()
+            return
+        if self._tab_tip_index == index and self._tab_tip_window is not None:
+            return
+        self._hide_tab_tip()
+        self._tab_tip_index = index
+        win = tk.Toplevel(self._notebook)
+        win.wm_overrideredirect(True)
+        try:
+            win.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        win.wm_geometry(f"+{event.x_root + 12}+{event.y_root + 20}")
+        tk.Label(win, text=text, justify="left", background="#ffffe0", relief="solid",
+                 borderwidth=1, wraplength=360, padx=6, pady=4).pack()
+        self._tab_tip_window = win
+
+    def _hide_tab_tip(self) -> None:
+        if self._tab_tip_window is not None:
+            self._tab_tip_window.destroy()
+            self._tab_tip_window = None
+        self._tab_tip_index = None
 
     def _set_busy(self, busy: bool, message: str | None = None) -> None:
         self._busy = busy
@@ -258,15 +377,18 @@ class FileClassifierApp:
 
         frame = ttk.Frame(parent)
         frame.pack(fill="x", pady=4)
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(frame, text="Apri file", command=lambda: do_open(False, False))
-        ).pack(side="left", padx=2)
-        self._register_action_widget(
+        ), "Apre il file selezionato nell'elenco qui sopra con il programma "
+           "predefinito di Windows per quel tipo di file.").pack(side="left", padx=2)
+        self._tip(self._register_action_widget(
             ttk.Button(frame, text="Apri cartella", command=lambda: do_open(True, False))
-        ).pack(side="left", padx=2)
-        self._register_action_widget(
+        ), "Apre Esplora file mostrando la cartella che contiene il file "
+           "selezionato, con il file evidenziato.").pack(side="left", padx=2)
+        self._tip(self._register_action_widget(
             ttk.Button(frame, text="Apri con...", command=lambda: do_open(False, True))
-        ).pack(side="left", padx=2)
+        ), "Apre il file selezionato con un programma specifico, a scelta "
+           "(ti verrà chiesto il nome/percorso del programma).").pack(side="left", padx=2)
 
     # ------------------------------------------------------------------
     # Tab: Dischi (agente)
@@ -274,34 +396,64 @@ class FileClassifierApp:
     def _build_tab_dischi(self) -> None:
         tab = ttk.Frame(self._notebook, padding=6)
         self._notebook.add(tab, text="Dischi")
+        self._set_tab_help(
+            tab,
+            "Elenca i dischi/unità collegati adesso, dicendo per ciascuno se è "
+            "già conosciuto (ha già delle cartelle registrate) o è nuovo. Sui "
+            "dischi conosciuti fa una revisione (nuovi file, cestino, "
+            "cancellazioni); su quelli nuovi fa la prima acquisizione completa. "
+            "È l'equivalente grafico del comando 'agente'.",
+        )
 
         ttk.Label(tab, text="Dischi collegati:").pack(anchor="w")
-        self.drives_tree = ttk.Treeview(tab, columns=("disco", "stato", "volume"), show="headings", height=8,
-                                          selectmode="extended")
+        self.drives_tree = self._tip(
+            ttk.Treeview(tab, columns=("disco", "stato", "volume"), show="headings", height=8,
+                         selectmode="extended"),
+            "Elenco dei dischi/unità collegati in questo momento. 'Stato' dice "
+            "se il disco è già conosciuto (con quante cartelle registrate) o "
+            "nuovo. 'ID volume' è l'identificativo con cui il disco viene "
+            "riconosciuto anche se cambia lettera (es. da D: a E:).",
+        )
         for col, text in (("disco", "Disco"), ("stato", "Stato"), ("volume", "ID volume")):
             self.drives_tree.heading(col, text=text)
         self.drives_tree.pack(fill="both", expand=True, pady=4)
 
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(tab, text="Aggiorna elenco dischi", command=self.refresh_drives)
-        ).pack(anchor="w", pady=(0, 6))
+        ), "Ricontrolla quali dischi sono collegati adesso (utile dopo aver "
+           "inserito/rimosso una chiavetta o un disco esterno).").pack(anchor="w", pady=(0, 6))
 
         options = ttk.LabelFrame(tab, text="Immagini", padding=6)
         options.pack(fill="x", pady=4)
         self.drive_image_mode = tk.StringVar(value="normale")
+        image_mode_help = {
+            "normale": "Le immagini vengono classificate solo dal nome del file, senza "
+                       "guardarne il contenuto: veloce, adatto all'uso quotidiano.",
+            "con": "Oltre ai file normali, analizza anche il contenuto delle immagini "
+                   "(testo riconosciuto con l'OCR e soggetto riconosciuto, es. 'cane', "
+                   "'fattura'): più lento, utile la prima volta o su poche immagini.",
+            "solo": "Analizza SOLO le immagini (salta tutti gli altri tipi di file), "
+                    "con OCR e riconoscimento del soggetto: utile per completare in un "
+                    "secondo momento l'analisi delle immagini senza rifare il resto.",
+        }
         for value, text in (("normale", "Normale, solo per nome"),
                             ("con", "Normale + immagini (OCR e soggetto, più lento)"),
                             ("solo", "Solo immagini (salta tutto il resto)")):
-            ttk.Radiobutton(options, text=text, value=value, variable=self.drive_image_mode).pack(anchor="w")
+            self._tip(
+                ttk.Radiobutton(options, text=text, value=value, variable=self.drive_image_mode),
+                image_mode_help[value],
+            ).pack(anchor="w")
 
         buttons = ttk.Frame(tab)
         buttons.pack(fill="x", pady=6)
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(buttons, text="Sottoponi disco/i selezionato/i", command=self._submit_selected_drives)
-        ).pack(side="left", padx=2)
-        self._register_action_widget(
+        ), "Analizza solo i dischi selezionati nell'elenco sopra (clic, oppure "
+           "Ctrl+clic per selezionarne più di uno).").pack(side="left", padx=2)
+        self._tip(self._register_action_widget(
             ttk.Button(buttons, text="Sottoponi tutti i dischi", command=self._submit_all_drives)
-        ).pack(side="left", padx=2)
+        ), "Analizza tutti i dischi elencati sopra, uno dopo l'altro, secondo il "
+           "proprio stato (revisione se conosciuti, acquisizione se nuovi).").pack(side="left", padx=2)
 
     def refresh_drives(self, then=None) -> None:
         def work():
@@ -363,33 +515,68 @@ class FileClassifierApp:
     def _build_tab_indicizza(self) -> None:
         tab = ttk.Frame(self._notebook, padding=6)
         self._notebook.add(tab, text="Indicizza")
+        self._set_tab_help(
+            tab,
+            "Legge e analizza per la prima volta i file di una cartella (o di "
+            "tutti i dischi), salvandoli nel database. I file già indicizzati e "
+            "non cambiati vengono saltati automaticamente, anche in scansioni "
+            "successive. Non classifica ancora per argomento: per quello usa "
+            "la scheda Classifica.",
+        )
 
         self.index_all_drives = tk.BooleanVar(value=False)
         folder_frame = ttk.Frame(tab)
         folder_frame.pack(fill="x", pady=4)
         ttk.Label(folder_frame, text="Cartella:").pack(side="left")
         self.index_folder_var = tk.StringVar(value="")
-        self.index_folder_entry = ttk.Entry(folder_frame, textvariable=self.index_folder_var)
+        self.index_folder_entry = self._tip(
+            ttk.Entry(folder_frame, textvariable=self.index_folder_var),
+            "La cartella da analizzare (con tutte le sue sottocartelle). "
+            "Ignorata se sotto è spuntato 'Tutti i dischi'.",
+        )
         self.index_folder_entry.pack(side="left", padx=4, fill="x", expand=True)
-        ttk.Button(folder_frame, text="Sfoglia...",
-                   command=lambda: self._choose_folder(self.index_folder_var)).pack(side="left")
+        self._tip(
+            ttk.Button(folder_frame, text="Sfoglia...",
+                       command=lambda: self._choose_folder(self.index_folder_var)),
+            "Apre una finestra per scegliere la cartella da analizzare.",
+        ).pack(side="left")
 
-        ttk.Checkbutton(tab, text="Tutti i dischi (--all-drives), invece di una cartella",
-                         variable=self.index_all_drives).pack(anchor="w", pady=2)
+        self._tip(
+            ttk.Checkbutton(tab, text="Tutti i dischi (--all-drives), invece di una cartella",
+                             variable=self.index_all_drives),
+            "Analizza tutti i dischi/unità collegati al posto di una singola "
+            "cartella. Le cartelle di sistema (Windows, Program Files, "
+            "cestino, ecc.) vengono escluse automaticamente.",
+        ).pack(anchor="w", pady=2)
 
         self.index_immagini = tk.BooleanVar(value=False)
         self.index_solo_immagini = tk.BooleanVar(value=False)
         self.index_verbose = tk.BooleanVar(value=False)
-        ttk.Checkbutton(tab, text="Analizza anche le immagini (OCR + soggetto, più lento)",
-                         variable=self.index_immagini).pack(anchor="w")
-        ttk.Checkbutton(tab, text="Solo immagini (salta tutti gli altri tipi di file)",
-                         variable=self.index_solo_immagini).pack(anchor="w")
-        ttk.Checkbutton(tab, text="Modalità verbosa (un messaggio per ogni file)",
-                         variable=self.index_verbose).pack(anchor="w")
+        self._tip(
+            ttk.Checkbutton(tab, text="Analizza anche le immagini (OCR + soggetto, più lento)",
+                             variable=self.index_immagini),
+            "Oltre ai documenti, legge anche il contenuto delle immagini "
+            "(testo con l'OCR, soggetto riconosciuto): più lento, ma le rende "
+            "cercabili per contenuto e non solo per nome del file.",
+        ).pack(anchor="w")
+        self._tip(
+            ttk.Checkbutton(tab, text="Solo immagini (salta tutti gli altri tipi di file)",
+                             variable=self.index_solo_immagini),
+            "Analizza solo le immagini, ignorando tutti gli altri file. Utile "
+            "per completare l'analisi delle immagini in un secondo momento "
+            "senza rianalizzare il resto.",
+        ).pack(anchor="w")
+        self._tip(
+            ttk.Checkbutton(tab, text="Modalità verbosa (un messaggio per ogni file)",
+                             variable=self.index_verbose),
+            "Scrive nel pannello Attività una riga per ogni singolo file "
+            "analizzato, invece del solo contatore in tempo reale. Utile per "
+            "controllare in dettaglio cosa sta succedendo.",
+        ).pack(anchor="w")
 
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(tab, text="Indicizza", command=self._run_index)
-        ).pack(anchor="w", pady=8)
+        ), "Avvia l'analisi con le opzioni scelte sopra.").pack(anchor="w", pady=8)
 
     def _choose_folder(self, var: tk.StringVar) -> None:
         path = filedialog.askdirectory(title="Scegli una cartella")
@@ -438,13 +625,23 @@ class FileClassifierApp:
     def _build_tab_classifica(self) -> None:
         tab = ttk.Frame(self._notebook, padding=6)
         self._notebook.add(tab, text="Classifica")
+        self._set_tab_help(
+            tab,
+            "Raggruppa per argomento i file già indicizzati (nome e "
+            "contenuto), assegnando a ciascuno un tema e delle parole chiave. "
+            "Serve prima di poter usare 'Organizza', e prima che le parole "
+            "chiave dei temi siano cercabili nella scheda Cerca.",
+        )
 
         ttk.Label(tab, text="Classifica tutti i file indicizzati per argomento (TF-IDF + clustering).\n"
                              "Il numero di temi si imposta in alto; vuoto = automatico.",
                   justify="left").pack(anchor="w", pady=(0, 8))
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(tab, text="Classifica adesso", command=self._run_classify)
-        ).pack(anchor="w")
+        ), "Riclassifica insieme TUTTI i file indicizzati (serve farlo insieme "
+           "per raggrupparli in temi coerenti): i temi/parole chiave assegnati "
+           "in precedenza possono quindi cambiare se nel frattempo sono stati "
+           "indicizzati altri file.").pack(anchor="w")
 
         self.themes_tree_classify = self._make_results_tree(
             tab, ("tema", "n_file"), {"tema": "Tema", "n_file": "N. file"}
@@ -487,38 +684,66 @@ class FileClassifierApp:
     def _build_tab_sincronizza(self) -> None:
         tab = ttk.Frame(self._notebook, padding=6)
         self._notebook.add(tab, text="Sincronizza")
+        self._set_tab_help(
+            tab,
+            "Ricontrolla le cartelle/dischi già registrati in precedenza "
+            "(con Indicizza o Dischi): trova i file nuovi, li classifica, "
+            "individua quelli cestinati e quelli cancellati per davvero. Non "
+            "tocca cartelle mai indicizzate prima.",
+        )
 
         ttk.Label(tab, text="Verifica le cartelle/dischi già registrati: nuovi file, cestino, cancellazioni.",
                   justify="left").pack(anchor="w", pady=(0, 8))
 
         self.sync_immagini = tk.BooleanVar(value=False)
         self.sync_solo_immagini = tk.BooleanVar(value=False)
-        ttk.Checkbutton(tab, text="Analizza anche le immagini nuove (OCR + soggetto, più lento)",
-                         variable=self.sync_immagini).pack(anchor="w")
-        ttk.Checkbutton(tab, text="Solo immagini (salta tutti gli altri tipi)",
-                         variable=self.sync_solo_immagini).pack(anchor="w")
+        self._tip(
+            ttk.Checkbutton(tab, text="Analizza anche le immagini nuove (OCR + soggetto, più lento)",
+                             variable=self.sync_immagini),
+            "Applica l'analisi del contenuto (OCR + soggetto) anche alle "
+            "immagini nuove trovate durante questo controllo.",
+        ).pack(anchor="w")
+        self._tip(
+            ttk.Checkbutton(tab, text="Solo immagini (salta tutti gli altri tipi)",
+                             variable=self.sync_solo_immagini),
+            "Durante questo controllo considera solo le immagini, ignorando "
+            "gli altri tipi di file.",
+        ).pack(anchor="w")
 
         shutdown_frame = ttk.LabelFrame(tab, text="Spegnimento (solo Windows)", padding=6)
         shutdown_frame.pack(fill="x", pady=8)
         self.sync_block_shutdown = tk.BooleanVar(value=False)
         self.sync_shutdown_when_done = tk.BooleanVar(value=False)
-        ttk.Checkbutton(shutdown_frame, text="Blocca lo spegnimento di Windows durante la sincronizzazione",
-                         variable=self.sync_block_shutdown).pack(anchor="w")
-        ttk.Checkbutton(shutdown_frame, text="Spegni il computer al termine",
-                         variable=self.sync_shutdown_when_done).pack(anchor="w")
+        self._tip(
+            ttk.Checkbutton(shutdown_frame, text="Blocca lo spegnimento di Windows durante la sincronizzazione",
+                             variable=self.sync_block_shutdown),
+            "Impedisce a Windows di spegnersi (es. per aggiornamenti) finché "
+            "la sincronizzazione non è terminata, per non interromperla a metà.",
+        ).pack(anchor="w")
+        self._tip(
+            ttk.Checkbutton(shutdown_frame, text="Spegni il computer al termine",
+                             variable=self.sync_shutdown_when_done),
+            "Una volta finita la sincronizzazione, spegne automaticamente il "
+            "computer (utile per farla girare di notte). Si può annullare "
+            "finché il conto alla rovescia non è scaduto.",
+        ).pack(anchor="w")
         delay_frame = ttk.Frame(shutdown_frame)
         delay_frame.pack(anchor="w", pady=2)
         ttk.Label(delay_frame, text="Secondi di attesa prima dello spegnimento:").pack(side="left")
         self.sync_shutdown_delay = tk.StringVar(value="30")
-        ttk.Entry(delay_frame, textvariable=self.sync_shutdown_delay, width=6).pack(side="left", padx=4)
+        self._tip(
+            ttk.Entry(delay_frame, textvariable=self.sync_shutdown_delay, width=6),
+            "Quanti secondi aspettare, dopo la fine della sincronizzazione, "
+            "prima di spegnere davvero il computer (tempo per annullare).",
+        ).pack(side="left", padx=4)
         if not shutdown_guard.IS_WINDOWS:
             ttk.Label(shutdown_frame, text="Il blocco dello spegnimento non ha effetto su questo sistema "
                                             "(disponibile solo su Windows); lo spegnimento al termine funziona comunque.",
                       foreground="#a06000", wraplength=600, justify="left").pack(anchor="w", pady=(4, 0))
 
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(tab, text="Sincronizza adesso", command=self._run_sync)
-        ).pack(anchor="w", pady=8)
+        ), "Avvia subito il controllo con le opzioni scelte sopra.").pack(anchor="w", pady=8)
 
     def _run_sync(self) -> None:
         try:
@@ -576,6 +801,12 @@ class FileClassifierApp:
     def _build_tab_organizza(self) -> None:
         tab = ttk.Frame(self._notebook, padding=6)
         self._notebook.add(tab, text="Organizza")
+        self._set_tab_help(
+            tab,
+            "Copia (o sposta) i file già classificati in una nuova cartella, "
+            "dentro sottocartelle con il nome del tema/parole chiave assegnate. "
+            "Richiede di aver già classificato i file (scheda Classifica).",
+        )
 
         ttk.Label(tab, text="Copia (o sposta) i file classificati in cartelle per tema.",
                   justify="left").pack(anchor="w", pady=(0, 8))
@@ -584,26 +815,49 @@ class FileClassifierApp:
         folder_frame.pack(fill="x", pady=4)
         ttk.Label(folder_frame, text="Cartella di destinazione:").pack(side="left")
         self.organize_dest_var = tk.StringVar(value="")
-        ttk.Entry(folder_frame, textvariable=self.organize_dest_var).pack(side="left", padx=4, fill="x", expand=True)
-        ttk.Button(folder_frame, text="Sfoglia...",
-                   command=lambda: self._choose_folder(self.organize_dest_var)).pack(side="left")
+        self._tip(
+            ttk.Entry(folder_frame, textvariable=self.organize_dest_var),
+            "La cartella dove creare le sottocartelle per tema. Deve essere "
+            "esterna alle cartelle sorgente dei file (non una cartella dentro "
+            "a quella che stai organizzando).",
+        ).pack(side="left", padx=4, fill="x", expand=True)
+        self._tip(
+            ttk.Button(folder_frame, text="Sfoglia...",
+                       command=lambda: self._choose_folder(self.organize_dest_var)),
+            "Apre una finestra per scegliere la cartella di destinazione.",
+        ).pack(side="left")
 
         mode_frame = ttk.Frame(tab)
         mode_frame.pack(anchor="w", pady=4)
         ttk.Label(mode_frame, text="Modalità:").pack(side="left")
         self.organize_mode = tk.StringVar(value="copy")
-        ttk.Radiobutton(mode_frame, text="Copia (sicuro, i file originali restano)", value="copy",
-                        variable=self.organize_mode).pack(side="left", padx=4)
-        ttk.Radiobutton(mode_frame, text="Sposta", value="move",
-                        variable=self.organize_mode).pack(side="left", padx=4)
+        self._tip(
+            ttk.Radiobutton(mode_frame, text="Copia (sicuro, i file originali restano)", value="copy",
+                            variable=self.organize_mode),
+            "I file originali restano dove sono: nella destinazione vengono "
+            "create delle copie, organizzate per tema.",
+        ).pack(side="left", padx=4)
+        self._tip(
+            ttk.Radiobutton(mode_frame, text="Sposta", value="move",
+                            variable=self.organize_mode),
+            "I file vengono spostati per davvero nella destinazione: non "
+            "restano più nella posizione originale. Usarlo solo dopo aver "
+            "controllato il piano in anteprima.",
+        ).pack(side="left", padx=4)
 
         self.organize_execute = tk.BooleanVar(value=False)
-        ttk.Checkbutton(tab, text="Esegui davvero (altrimenti solo anteprima, dry-run)",
-                         variable=self.organize_execute).pack(anchor="w", pady=4)
+        self._tip(
+            ttk.Checkbutton(tab, text="Esegui davvero (altrimenti solo anteprima, dry-run)",
+                             variable=self.organize_execute),
+            "Se NON è spuntata: mostra solo cosa verrebbe fatto, senza "
+            "toccare nessun file (anteprima sicura). Spuntala solo dopo aver "
+            "controllato l'anteprima, per eseguire davvero copia/spostamento.",
+        ).pack(anchor="w", pady=4)
 
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(tab, text="Genera piano / esegui", command=self._run_organize)
-        ).pack(anchor="w", pady=8)
+        ), "Genera il piano con le opzioni scelte sopra: solo anteprima, oppure "
+           "lo esegue davvero se 'Esegui davvero' è spuntata.").pack(anchor="w", pady=8)
 
     def _run_organize(self) -> None:
         dest = self.organize_dest_var.get().strip()
@@ -638,18 +892,31 @@ class FileClassifierApp:
     def _build_tab_cerca(self) -> None:
         tab = ttk.Frame(self._notebook, padding=6)
         self._notebook.add(tab, text="Cerca")
+        self._set_tab_help(
+            tab,
+            "Cerca i file già classificati in base alle parole chiave "
+            "assegnate (tema, nome, contenuto, e anche il tipo di file come "
+            "'pdf' o 'txt'), combinando fino a 4 parole chiave con AND/OR/NOT. "
+            "Non cerca nel testo completo: per quello usa la scheda Contenuto.",
+        )
 
         paned = ttk.Frame(tab)
         paned.pack(fill="both", expand=True)
 
         left = ttk.LabelFrame(paned, text="Parole chiave disponibili", padding=4)
         left.pack(side="left", fill="y", padx=(0, 6))
-        self.keywords_list = tk.Listbox(left, width=24, height=18)
+        self.keywords_list = self._tip(
+            tk.Listbox(left, width=24, height=18),
+            "Tutte le parole chiave (e i tipi di file) conosciute, con il "
+            "numero di file associati a ciascuna. Doppio clic per inserirla "
+            "nella prima riga di ricerca libera qui a destra.",
+        )
         self.keywords_list.pack(fill="y", expand=True)
         self.keywords_list.bind("<Double-Button-1>", self._use_selected_keyword)
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(left, text="Aggiorna", command=self.refresh_keywords)
-        ).pack(fill="x", pady=4)
+        ), "Ricarica l'elenco delle parole chiave disponibili (utile dopo "
+           "aver classificato altri file).").pack(fill="x", pady=4)
         ttk.Label(left, text="Doppio clic per usarla\nnella prima riga libera.",
                   justify="left", foreground="#606060").pack(anchor="w")
 
@@ -668,17 +935,28 @@ class FileClassifierApp:
                 op_var = None
             else:
                 op_var = tk.StringVar(value="AND")
-                ttk.Combobox(row, textvariable=op_var, values=("AND", "OR", "NOT"), width=6,
-                             state="readonly").pack(side="left")
+                self._tip(
+                    ttk.Combobox(row, textvariable=op_var, values=("AND", "OR", "NOT"), width=6,
+                                 state="readonly"),
+                    "AND: il file deve avere anche questa parola chiave.\n"
+                    "OR: il file deve avere questa parola chiave OPPURE le "
+                    "precedenti.\nNOT: esclude i file che hanno questa parola "
+                    "chiave.",
+                ).pack(side="left")
                 ttk.Label(row, text=f"parola chiave {i + 1}:").pack(side="left", padx=(4, 0))
             kw_var = tk.StringVar(value="")
-            entry = ttk.Entry(row, textvariable=kw_var)
+            entry = self._tip(
+                ttk.Entry(row, textvariable=kw_var),
+                "Una parola chiave, un tema o un tipo di file (es. 'pdf'). "
+                "Lascia vuota la riga se non ti serve.",
+            )
             entry.pack(side="left", fill="x", expand=True, padx=4)
             self._search_rows.append({"op": op_var, "kw": kw_var, "entry": entry})
 
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(terms_frame, text="Cerca", command=self._run_search)
-        ).pack(anchor="e", pady=4)
+        ), "Cerca i file che soddisfano la combinazione di parole chiave "
+           "inserita sopra.").pack(anchor="e", pady=4)
 
         self.search_tree = self._make_results_tree(right, RESULT_COLUMNS, {
             "id": "ID", "nome": "Nome", "tipo": "Tipo", "percorso": "Percorso",
@@ -752,17 +1030,28 @@ class FileClassifierApp:
     def _build_tab_query(self) -> None:
         tab = ttk.Frame(self._notebook, padding=6)
         self._notebook.add(tab, text="Contenuto (full-text)")
+        self._set_tab_help(
+            tab,
+            "Cerca direttamente nel TESTO dei file indicizzati (non nelle "
+            "parole chiave/temi), mostrando un estratto del punto trovato. "
+            "Utile per trovare un file di cui ricordi una frase o un numero "
+            "esatto, anche se non sai a quale tema appartiene.",
+        )
 
         search_frame = ttk.Frame(tab)
         search_frame.pack(fill="x", pady=4)
         ttk.Label(search_frame, text="Termini di ricerca nel contenuto:").pack(side="left")
         self.query_var = tk.StringVar(value="")
-        entry = ttk.Entry(search_frame, textvariable=self.query_var)
+        entry = self._tip(
+            ttk.Entry(search_frame, textvariable=self.query_var),
+            "Una o più parole da cercare nel testo dei file (ricerca "
+            "full-text). Premi Invio o il pulsante Cerca.",
+        )
         entry.pack(side="left", fill="x", expand=True, padx=4)
         entry.bind("<Return>", lambda _e: self._run_query())
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(search_frame, text="Cerca", command=self._run_query)
-        ).pack(side="left")
+        ), "Avvia la ricerca nel contenuto dei file.").pack(side="left")
 
         self.query_tree = self._make_results_tree(tab, QUERY_COLUMNS, {
             "id": "ID", "nome": "Nome", "tipo": "Tipo", "percorso": "Percorso",
@@ -805,10 +1094,17 @@ class FileClassifierApp:
     def _build_tab_temi(self) -> None:
         tab = ttk.Frame(self._notebook, padding=6)
         self._notebook.add(tab, text="Temi")
+        self._set_tab_help(
+            tab,
+            "Mostra l'elenco dei temi/argomenti individuati dalla "
+            "classificazione, con quanti file appartengono a ciascuno. Solo "
+            "lettura: per classificare altri file usa la scheda Classifica.",
+        )
 
-        self._register_action_widget(
+        self._tip(self._register_action_widget(
             ttk.Button(tab, text="Aggiorna", command=self.refresh_themes)
-        ).pack(anchor="w", pady=4)
+        ), "Ricarica l'elenco dei temi (utile dopo una nuova "
+           "classificazione).").pack(anchor="w", pady=4)
         self.themes_tree = self._make_results_tree(tab, ("tema", "n_file"), {"tema": "Tema", "n_file": "N. file"})
         self.themes_tree.pack(fill="both", expand=True)
 
