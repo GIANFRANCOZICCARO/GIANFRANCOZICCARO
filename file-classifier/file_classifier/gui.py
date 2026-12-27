@@ -103,8 +103,14 @@ class FileClassifierApp:
         self.num_themes_var = tk.StringVar(value="")
         ttk.Entry(frame, textvariable=self.num_themes_var, width=5).pack(side="left")
 
+        status_frame = ttk.Frame(self.root, padding=(6, 2))
+        status_frame.pack(fill="x")
         self.status_var = tk.StringVar(value="Pronto.")
-        ttk.Label(self.root, textvariable=self.status_var, padding=(6, 2)).pack(fill="x")
+        ttk.Label(status_frame, textvariable=self.status_var, width=28, anchor="w").pack(side="left")
+        self.progress_bar = ttk.Progressbar(status_frame, mode="indeterminate")
+        self.progress_bar.pack(side="left", fill="x", expand=True, padx=6)
+        self.progress_count_var = tk.StringVar(value="")
+        ttk.Label(status_frame, textvariable=self.progress_count_var, width=28, anchor="e").pack(side="left")
 
     def _choose_db(self) -> None:
         current = Path(self.db_var.get())
@@ -164,6 +170,33 @@ class FileClassifierApp:
                 pass
         self.root.config(cursor="watch" if busy else "")
         self.status_var.set(message or ("In corso..." if busy else "Pronto."))
+        if busy:
+            self.progress_bar.configure(mode="indeterminate")
+            self.progress_bar.start(15)
+        else:
+            self.progress_bar.stop()
+            self.progress_bar.configure(mode="indeterminate", value=0)
+            self.progress_count_var.set("")
+
+    def make_progress_callback(self):
+        """Ritorna un callback (phase, info) -> None da passare come
+        'progress_callback' alle funzioni di cli.py che lo accettano
+        (_index_roots, _sync_once, _acquire_or_review_drive). Richiamato
+        dal thread in background: aggiorna la UI tramite root.after(), che
+        è sicuro da chiamare da un altro thread."""
+        def callback(phase: str, info: dict) -> None:
+            self.root.after(0, lambda: self._apply_progress(phase, info))
+        return callback
+
+    def _apply_progress(self, phase: str, info: dict) -> None:
+        if phase == "index":
+            self.progress_bar.configure(mode="indeterminate")
+            self.progress_count_var.set(f"file elaborati: {info['indexed']}")
+        elif phase == "missing":
+            total = info.get("total") or 1
+            self.progress_bar.stop()
+            self.progress_bar.configure(mode="determinate", maximum=total, value=info.get("current", 0))
+            self.progress_count_var.set(f"controllo rimossi: {info.get('current', 0)}/{total}")
 
     def run_in_background(self, func, *args, on_done=None, busy_message: str | None = None, **kwargs) -> None:
         """Esegue 'func' in un thread separato, redirigendo sys.stdout nel
@@ -302,12 +335,14 @@ class FileClassifierApp:
             return
         analyze_images, only_images = self._image_mode_flags()
         db_path = self.db_var.get()
+        progress_callback = self.make_progress_callback()
 
         def work():
             with FileDatabase(db_path) as db:
                 for s in statuses:
                     _cli._acquire_or_review_drive(db, s, db_path, num_themes,
-                                                    analyze_images=analyze_images, only_images=only_images)
+                                                    analyze_images=analyze_images, only_images=only_images,
+                                                    progress_callback=progress_callback)
 
         self.run_in_background(work, on_done=lambda _: self.refresh_drives(then=self.refresh_keywords),
                                 busy_message="Analisi disco in corso...")
@@ -372,6 +407,7 @@ class FileClassifierApp:
         analyze_images = self.index_immagini.get() or self.index_solo_immagini.get()
         only_images = self.index_solo_immagini.get()
         verbose = self.index_verbose.get()
+        progress_callback = self.make_progress_callback()
 
         def work():
             if all_drives:
@@ -390,6 +426,7 @@ class FileClassifierApp:
                 count, _, _, unchanged = _cli._index_roots(
                     db, roots, db_path, verbose=verbose,
                     analyze_images=analyze_images, only_images=only_images,
+                    progress_callback=progress_callback,
                 )
                 print(f"Indicizzati {count} file ({unchanged} invariati, saltati).")
 
@@ -496,6 +533,7 @@ class FileClassifierApp:
         only_images = self.sync_solo_immagini.get()
         block_shutdown = self.sync_block_shutdown.get() or self.sync_shutdown_when_done.get()
         shutdown_when_done = self.sync_shutdown_when_done.get()
+        progress_callback = self.make_progress_callback()
 
         def work():
             with FileDatabase(db_path) as db:
@@ -518,7 +556,8 @@ class FileClassifierApp:
                         print("Nessuno dei dischi/cartelle registrati risulta collegato in questo momento.")
                         return
                     _cli._sync_once(db, roots, db_path, num_themes,
-                                     analyze_images=analyze_images, only_images=only_images)
+                                     analyze_images=analyze_images, only_images=only_images,
+                                     progress_callback=progress_callback)
 
                     if shutdown_when_done:
                         print(f"Il computer si spegnerà tra {shutdown_delay} secondi "

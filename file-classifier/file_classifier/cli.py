@@ -126,20 +126,26 @@ def _is_unchanged(path: Path, record, analyze_images: bool) -> bool:
 
 def _index_roots(db: FileDatabase, roots: list[Path], db_path: str, verbose: bool = False,
                   show_progress: bool = True, analyze_images: bool = False,
-                  only_images: bool = False) -> tuple[int, int, int, int]:
+                  only_images: bool = False, progress_callback=None) -> tuple[int, int, int, int]:
     """Scansiona le radici indicate e aggiorna il database, saltando i file
     già indicizzati che non sono cambiati (stessa data di modifica e
     dimensione) invece di rileggerli/ri-analizzarli da capo. Ritorna (file
     indicizzati, file saltati per errore, file di cui si sono salvati solo
-    i metadati, file invariati non ritoccati)."""
+    i metadati, file invariati non ritoccati).
+
+    'progress_callback(phase, info)', se indicato, viene richiamato ad ogni
+    avanzamento con phase="index" e un dizionario con gli stessi contatori
+    stampati su stderr: permette a un'interfaccia (es. la GUI) di mostrare
+    l'avanzamento senza dover analizzare l'output testuale."""
     count = skipped = metadata = unchanged = 0
     progress_shown = False
     known = {path_key(r.original_path): r for r in db.all_files()}
 
     def progress(event, path=None):
-        print(json.dumps(dict(event=event, indexed=count, skipped=skipped,
-                              metadata_only=metadata, unchanged=unchanged,
-                              path=str(path) if path else None),
+        info = dict(event=event, indexed=count, skipped=skipped,
+                    metadata_only=metadata, unchanged=unchanged,
+                    path=str(path) if path else None)
+        print(json.dumps(info,
                          ensure_ascii=True), file=sys.stderr, flush=True)
         # Avviso leggero su stdout: mostra che l'operazione è ancora attiva,
         # utile soprattutto per sapere che non va interrotta (es. spegnendo il PC).
@@ -148,6 +154,8 @@ def _index_roots(db: FileDatabase, roots: list[Path], db_path: str, verbose: boo
             progress_shown = True
             sys.stdout.write(f"\r  in corso... file elaborati: {count}  ")
             sys.stdout.flush()
+        if progress_callback is not None:
+            progress_callback("index", info)
 
     progress("start")
     excluded = {path_key(db_path + suffix) for suffix in ("", "-wal", "-shm", "-journal")}
@@ -282,12 +290,13 @@ def cmd_organize(args: argparse.Namespace) -> int:
 
 
 def _sync_once(db: FileDatabase, roots: list[Path], db_path: str, num_themes: int | None,
-                analyze_images: bool = False, only_images: bool = False) -> None:
+                analyze_images: bool = False, only_images: bool = False, progress_callback=None) -> None:
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print(f"[{timestamp}] Sincronizzazione in corso su {len(roots)} cartella/e registrata/e...")
 
     new_count, _, _, unchanged_count = _index_roots(db, roots, db_path, verbose=False,
-                                                      analyze_images=analyze_images, only_images=only_images)
+                                                      analyze_images=analyze_images, only_images=only_images,
+                                                      progress_callback=progress_callback)
 
     unclassified = [r for r in db.all_files() if not r.theme]
     classified_count = 0
@@ -311,6 +320,8 @@ def _sync_once(db: FileDatabase, roots: list[Path], db_path: str, num_themes: in
             trash_dirs = trash_candidate_dirs(roots)
         sys.stdout.write(f"\r  controllo file non più presenti: {i}/{len(missing)}  ")
         sys.stdout.flush()
+        if progress_callback is not None:
+            progress_callback("missing", {"current": i, "total": len(missing)})
         found = find_in_trash(record.content_hash, trash_dirs) if record.content_hash else None
         sys.stdout.write("\r" + " " * 50 + "\r")
         if found:
@@ -415,18 +426,21 @@ def _drive_statuses(db: FileDatabase) -> list[dict]:
 
 
 def _acquire_or_review_drive(db: FileDatabase, status: dict, db_path: str, num_themes: int | None,
-                              analyze_images: bool = False, only_images: bool = False) -> None:
+                              analyze_images: bool = False, only_images: bool = False,
+                              progress_callback=None) -> None:
     """Sottopone un singolo disco (una voce di _drive_statuses) a revisione
     (se conosciuto) o acquisizione (se nuovo). Usata da 'agente' e dalla GUI."""
     if status["known"]:
         roots = [Path(e["path"]) for e in status["known"]]
         print(f"\n=== Revisione di {status['mountpoint']} (disco già conosciuto) ===")
-        _sync_once(db, roots, db_path, num_themes, analyze_images=analyze_images, only_images=only_images)
+        _sync_once(db, roots, db_path, num_themes, analyze_images=analyze_images, only_images=only_images,
+                   progress_callback=progress_callback)
     else:
         root = Path(status["mountpoint"])
         print(f"\n=== Acquisizione di {status['mountpoint']} (disco nuovo) ===")
         count, _, _, unchanged = _index_roots(db, [root], db_path, verbose=False,
-                                                analyze_images=analyze_images, only_images=only_images)
+                                                analyze_images=analyze_images, only_images=only_images,
+                                                progress_callback=progress_callback)
         print(f"Indicizzati {count} file ({unchanged} invariati, saltati).")
         all_records = db.all_files()
         unclassified = [r for r in all_records if not r.theme]

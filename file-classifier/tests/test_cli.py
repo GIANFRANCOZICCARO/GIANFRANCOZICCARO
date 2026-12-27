@@ -605,3 +605,40 @@ def test_sync_without_shutdown_flags_does_not_touch_guard_or_shutdown(tmp_path, 
     monkeypatch.setattr(shutdown_guard, "request_shutdown", fail)
 
     assert cli.main(["--db", str(db_path), "sync"]) == 0
+
+
+def test_index_roots_progress_callback_reports_index_phase(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.txt").write_text("a", encoding="utf-8")
+    (source / "b.txt").write_text("b", encoding="utf-8")
+    db_path = tmp_path / "db.sqlite"
+
+    calls = []
+    with FileDatabase(db_path) as db:
+        cli._index_roots(db, [source], str(db_path), progress_callback=lambda phase, info: calls.append((phase, info)))
+
+    assert calls, "il callback deve essere richiamato almeno una volta"
+    assert all(phase == "index" for phase, _ in calls)
+    events = [info["event"] for _, info in calls]
+    assert events[0] == "start"
+    assert events[-1] == "complete"
+    assert events.count("indexed") == 2
+
+
+def test_sync_once_progress_callback_reports_missing_phase(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    db_path = tmp_path / "db.sqlite"
+    _seed(db_path, source)
+    # il file creato da _seed esiste ancora: lo cancelliamo per farlo
+    # risultare "non più presente" e scattare la fase 'missing'.
+    (source / "fattura_gennaio.txt").unlink()
+
+    calls = []
+    with FileDatabase(db_path) as db:
+        cli._sync_once(db, [source], str(db_path), None,
+                        progress_callback=lambda phase, info: calls.append((phase, info)))
+
+    missing_calls = [info for phase, info in calls if phase == "missing"]
+    assert missing_calls == [{"current": 1, "total": 1}]
