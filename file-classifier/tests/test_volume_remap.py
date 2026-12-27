@@ -25,6 +25,25 @@ def _fake_volume_functions(mapping: dict[Path, str]):
     return get_volume_root, get_volume_id
 
 
+def test_drive_statuses_includes_volume_label(tmp_path, monkeypatch):
+    drive = tmp_path / "disco_a"
+    drive.mkdir()
+    db_path = tmp_path / "db.sqlite"
+
+    get_root, get_id = _fake_volume_functions({drive: "VOL-A"})
+    monkeypatch.setattr(cli.volume_id, "get_volume_root", get_root)
+    monkeypatch.setattr(cli.volume_id, "get_volume_id", get_id)
+    monkeypatch.setattr(cli.volume_id, "get_volume_label", lambda path: "DATI ESTERNI")
+    monkeypatch.setattr(cli, "list_drives", lambda: [str(drive)])
+
+    with FileDatabase(db_path) as db:
+        statuses = cli._drive_statuses(db)
+
+    assert statuses == [{
+        "mountpoint": str(drive), "volume_id": "VOL-A", "label": "DATI ESTERNI", "known": None,
+    }]
+
+
 def test_agente_acquires_new_drive_then_reviews_known_drive(tmp_path, monkeypatch, capsys):
     drive = tmp_path / "disco_a"
     drive.mkdir()

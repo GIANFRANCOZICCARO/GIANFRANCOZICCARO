@@ -55,14 +55,29 @@ def get_volume_id(path: Path) -> str | None:
     chiamante deve ricadere sul confronto per percorso, come se questa
     funzione non esistesse."""
     if IS_WINDOWS:
-        return _windows_volume_serial(path)
+        serial, _label = _windows_volume_info(path)
+        return serial
     return _linux_volume_uuid(path)
 
 
-def _windows_volume_serial(path: Path) -> str | None:
+def get_volume_label(path: Path) -> str | None:
+    """Ritorna il nome (etichetta) assegnato al volume che contiene 'path'
+    (es. 'DATI ESTERNI'), se presente, altrimenti None. A differenza di
+    get_volume_id (pensato per il confronto automatico) serve a far
+    riconoscere il disco a colpo d'occhio a chi usa il programma, anche
+    quando la lettera/mountpoint cambia da un collegamento all'altro."""
+    if IS_WINDOWS:
+        _serial, label = _windows_volume_info(path)
+        return label
+    return _linux_volume_label(path)
+
+
+def _windows_volume_info(path: Path) -> tuple[str | None, str | None]:
+    """Ritorna (numero di serie in esadecimale, etichetta) del volume che
+    contiene 'path', o (None, None) se non determinabile."""
     root = get_volume_root(path)
     if root is None:
-        return None
+        return None, None
     root_str = str(root)
     if not root_str.endswith("\\"):
         root_str += "\\"
@@ -79,8 +94,8 @@ def _windows_volume_serial(path: Path) -> str | None:
         ctypes.byref(fs_flags), fs_name_buf, len(fs_name_buf),
     )
     if not ok:
-        return None
-    return f"{serial.value:08X}"
+        return None, None
+    return f"{serial.value:08X}", (volume_name_buf.value or None)
 
 
 def _linux_volume_uuid(path: Path) -> str | None:
@@ -91,5 +106,17 @@ def _linux_volume_uuid(path: Path) -> str | None:
         )
         uuid = result.stdout.strip()
         return uuid or None
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return None
+
+
+def _linux_volume_label(path: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["findmnt", "-no", "LABEL", "-T", str(path)],
+            capture_output=True, text=True, check=True,
+        )
+        label = result.stdout.strip()
+        return label or None
     except (subprocess.CalledProcessError, FileNotFoundError, OSError):
         return None

@@ -422,9 +422,11 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
 def _drive_statuses(db: FileDatabase) -> list[dict]:
     """Per ogni disco attualmente collegato: mountpoint, identità di volume
-    (se determinabile) e, se già conosciuto, le radici registrate con quella
-    stessa identità (None se è un disco nuovo). Usata da 'agente' e dalla
-    GUI per mostrare lo stesso elenco con lo stesso criterio."""
+    (se determinabile), nome/etichetta del volume (se assegnato, utile per
+    riconoscere il disco a colpo d'occhio anche se cambia lettera) e, se già
+    conosciuto, le radici registrate con quella stessa identità (None se è
+    un disco nuovo). Usata da 'agente' e dalla GUI per mostrare lo stesso
+    elenco con lo stesso criterio."""
     details = _remap_connected_roots(db)
     roots_by_volume: dict[str, list[dict]] = {}
     for entry in details:
@@ -434,13 +436,14 @@ def _drive_statuses(db: FileDatabase) -> list[dict]:
     statuses = []
     for mountpoint in list_drives():
         vol = volume_id.get_volume_id(Path(mountpoint))
+        label = volume_id.get_volume_label(Path(mountpoint))
         known = roots_by_volume.get(vol) if vol else None
         if known is None and vol is None:
             # Identità non determinabile: ripiego sul confronto per
             # percorso esatto, come prima di questa funzionalità.
             exact = [d for d in details if path_key(d["path"]) == path_key(mountpoint)]
             known = exact or None
-        statuses.append({"mountpoint": mountpoint, "volume_id": vol, "known": known})
+        statuses.append({"mountpoint": mountpoint, "volume_id": vol, "label": label, "known": known})
     return statuses
 
 
@@ -492,7 +495,8 @@ def cmd_agente(args: argparse.Namespace) -> int:
             else:
                 stato = "nuovo"
             vid = s["volume_id"] or "n/d"
-            print(f"  {i}. {s['mountpoint']}  [{stato}]  (id volume: {vid})")
+            nome = f" \"{s['label']}\"" if s["label"] else ""
+            print(f"  {i}. {s['mountpoint']}{nome}  [{stato}]  (id volume: {vid})")
 
         if args.all:
             chosen = statuses

@@ -534,14 +534,17 @@ class FileClassifierApp:
 
         ttk.Label(tab, text="Dischi collegati:").pack(anchor="w")
         self.drives_tree = self._tip(
-            ttk.Treeview(tab, columns=("disco", "stato", "volume"), show="headings", height=8,
+            ttk.Treeview(tab, columns=("disco", "nome", "stato", "volume"), show="headings", height=8,
                          selectmode="extended"),
-            "Elenco dei dischi/unità collegati in questo momento. 'Stato' dice "
-            "se il disco è già conosciuto (con quante cartelle registrate) o "
-            "nuovo. 'ID volume' è l'identificativo con cui il disco viene "
-            "riconosciuto anche se cambia lettera (es. da D: a E:).",
+            "Elenco dei dischi/unità collegati in questo momento. 'Nome disco' è "
+            "l'etichetta che gli è stata data (se presente): utile per "
+            "riconoscerlo anche se Windows gli assegna una lettera diversa "
+            "(es. da D: a E:). 'Stato' dice se il disco è già conosciuto (con "
+            "quante cartelle registrate) o nuovo. 'ID volume' è l'identificativo "
+            "con cui il disco viene riconosciuto automaticamente anche se cambia "
+            "lettera.",
         )
-        for col, text in (("disco", "Disco"), ("stato", "Stato"), ("volume", "ID volume")):
+        for col, text in (("disco", "Disco"), ("nome", "Nome disco"), ("stato", "Stato"), ("volume", "ID volume")):
             self.drives_tree.heading(col, text=text)
         self.drives_tree.pack(fill="both", expand=True, pady=4)
 
@@ -593,7 +596,8 @@ class FileClassifierApp:
             for i, s in enumerate(self._drive_statuses):
                 stato = f"conosciuto ({len(s['known'])} radice/i)" if s["known"] else "nuovo"
                 self.drives_tree.insert("", "end", iid=str(i),
-                                         values=(s["mountpoint"], stato, s["volume_id"] or "n/d"))
+                                         values=(s["mountpoint"], s.get("label") or "(senza nome)",
+                                                 stato, s["volume_id"] or "n/d"))
             self.log(f"Dischi individuati: {len(self._drive_statuses)}")
             if then is not None:
                 then()

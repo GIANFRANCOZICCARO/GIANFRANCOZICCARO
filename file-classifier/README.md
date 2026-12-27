@@ -238,6 +238,11 @@ esterno scollegato) viene semplicemente saltato da `sync`/`agente`: i suoi
 file restano nel database così come sono, senza essere considerati
 cancellati solo perché il disco non è al momento raggiungibile.
 
+Per aiutare a riconoscere un disco a colpo d'occhio (invece di affidarsi
+all'id volume, poco leggibile), `agente` mostra accanto a ogni disco anche
+il suo **nome/etichetta**, se gliene è stato assegnato uno (es. "DATI
+ESTERNI"): nella GUI compare in una colonna dedicata nella scheda Dischi.
+
 Su piattaforme dove l'identità del disco non è determinabile, il
 comportamento ricade su quello precedente a questa funzionalità (confronto
 per percorso esatto).
