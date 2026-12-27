@@ -124,6 +124,17 @@ I filesystem virtuali o di sistema (proc, tmpfs, cgroup, ecc.) vengono
 esclusi automaticamente: restano solo i dischi/unità su cui l'utente può
 avere documenti.
 
+Anche **dentro** ai dischi, le cartelle di sistema vengono saltate in
+automatico (niente da configurare): su Windows `Windows`, `Program Files`,
+`Program Files (x86)`, `ProgramData`, `$Recycle.Bin`,
+`System Volume Information`, `Recovery`, oltre a qualunque file o cartella
+che Windows stesso marca come nascosto/di sistema (es. `desktop.ini`,
+`Thumbs.db`, `hiberfil.sys`); e ovunque le cartelle nascoste (che iniziano
+con un punto) e quelle di sviluppo/dipendenze (`__pycache__`,
+`node_modules`, `.venv`). Questo evita sia di riempire l'archivio di file
+irrilevanti, sia di bloccarsi su cartelle come `System Volume Information`,
+che normalmente non sono leggibili senza permessi di amministratore.
+
 ## Analizzare anche il contenuto delle immagini (opzionale)
 
 Per default le immagini vengono classificate solo dal nome del file (vedi

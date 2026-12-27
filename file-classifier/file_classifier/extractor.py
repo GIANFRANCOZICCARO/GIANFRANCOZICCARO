@@ -4,11 +4,46 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 MAX_CONTENT_CHARS = 200_000
+
+# Cartelle di sistema/dell'ambiente, inutili da indicizzare e, nel caso di
+# "System Volume Information"/"$Recycle.Bin", spesso non leggibili senza
+# permessi di amministratore (il che farebbe fallire la scansione se non
+# venissero saltate prima di provare a entrarci).
+_EXCLUDED_DIR_NAMES = {
+    # Windows
+    "windows", "program files", "program files (x86)", "programdata",
+    "$recycle.bin", "system volume information", "recovery", "perflogs",
+    "msocache", "$windows.~bt", "$windows.~ws",
+    # ambienti di sviluppo/dipendenze, non file personali
+    "__pycache__", "node_modules", ".venv", ".venv312",
+}
+
+_FILE_ATTRIBUTE_HIDDEN = 0x2
+_FILE_ATTRIBUTE_SYSTEM = 0x4
+
+
+def _is_excluded_dir_name(name: str) -> bool:
+    return name.lower() in _EXCLUDED_DIR_NAMES
+
+
+def _has_windows_system_attribute(path: Path) -> bool:
+    """Vero se Windows marca questo file/cartella come nascosto o di
+    sistema (lo stesso criterio che Esplora File usa per nasconderlo di
+    default, es. desktop.ini, Thumbs.db, hiberfil.sys)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        attrs = path.stat().st_file_attributes
+    except (AttributeError, OSError):
+        return False
+    return bool(attrs & (_FILE_ATTRIBUTE_HIDDEN | _FILE_ATTRIBUTE_SYSTEM))
 
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".rst", ".csv", ".tsv", ".log", ".ini", ".cfg", ".yaml", ".yml",
@@ -212,10 +247,20 @@ def extract_file(path: Path, analyze_images: bool = False) -> ExtractedFile:
     )
 
 
-def iter_files(root: Path, skip_hidden: bool = True):
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        if skip_hidden and any(part.startswith(".") for part in path.relative_to(root).parts):
-            continue
-        yield path
+def iter_files(root: Path, skip_hidden: bool = True, skip_system: bool = True):
+    root = Path(root)
+    for dirpath, dirnames, filenames in os.walk(root, onerror=lambda _err: None):
+        current = Path(dirpath)
+        dirnames[:] = [
+            d for d in dirnames
+            if not (skip_hidden and d.startswith("."))
+            and not (skip_system and (_is_excluded_dir_name(d) or _has_windows_system_attribute(current / d)))
+        ]
+        for filename in filenames:
+            if skip_hidden and filename.startswith("."):
+                continue
+            path = current / filename
+            if skip_system and _has_windows_system_attribute(path):
+                continue
+            if path.is_file():
+                yield path

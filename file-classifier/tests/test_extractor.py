@@ -48,6 +48,52 @@ def test_iter_files_skips_hidden(tmp_path: Path):
     assert found[0].name == "visible.txt"
 
 
+def test_iter_files_skips_known_system_folders(tmp_path: Path):
+    (tmp_path / "visible.txt").write_text("a", encoding="utf-8")
+    for name in ("Program Files", "$Recycle.Bin", "System Volume Information", "__pycache__"):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "junk.txt").write_text("b", encoding="utf-8")
+
+    found = list(iter_files(tmp_path))
+    assert len(found) == 1
+    assert found[0].name == "visible.txt"
+
+
+def test_iter_files_can_keep_system_folders_when_disabled(tmp_path: Path):
+    (tmp_path / "visible.txt").write_text("a", encoding="utf-8")
+    d = tmp_path / "Program Files"
+    d.mkdir()
+    (d / "junk.txt").write_text("b", encoding="utf-8")
+
+    found = {p.name for p in iter_files(tmp_path, skip_system=False)}
+    assert found == {"visible.txt", "junk.txt"}
+
+
+def test_iter_files_skips_windows_system_attribute(tmp_path: Path, monkeypatch):
+    visible = tmp_path / "visible.txt"
+    visible.write_text("a", encoding="utf-8")
+    hidden = tmp_path / "desktop.ini"
+    hidden.write_text("b", encoding="utf-8")
+
+    monkeypatch.setattr(extractor.sys, "platform", "win32")
+
+    original_stat = Path.stat
+
+    def fake_stat(self, *args, **kwargs):
+        result = original_stat(self, *args, **kwargs)
+        if self.name == "desktop.ini":
+            class _Attrs:
+                st_file_attributes = extractor._FILE_ATTRIBUTE_SYSTEM
+            return _Attrs()
+        return result
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+
+    found = {p.name for p in iter_files(tmp_path)}
+    assert found == {"visible.txt"}
+
+
 def test_windows_line_endings_are_normalized(tmp_path):
     f = tmp_path / "windows.txt"
     f.write_bytes(b"prima\r\nseconda\rterza\n")
