@@ -120,7 +120,16 @@ class FileClassifierApp:
         self._tab_tip_window: tk.Toplevel | None = None
         self._tab_tip_index: int | None = None
 
+        # Interrompi/Riprendi/Cancella: valgono per l'operazione in background
+        # attualmente in corso (se interrompibile) o per l'ultima eseguita.
+        self._stop_event: threading.Event | None = None
+        self._last_run: dict | None = None
+        self._new_file_ids_this_run: list[int] = []
+        self._cancel_requested = False
+        self._cancel_db_path: str | None = None
+
         self._build_top_bar()
+        self._build_control_bar()
         self._notebook = ttk.Notebook(root)
         self._notebook.pack(fill="both", expand=True, padx=6, pady=(0, 4))
         self._notebook.bind("<Motion>", self._on_notebook_motion)
@@ -183,6 +192,83 @@ class FileClassifierApp:
         self.progress_bar.pack(side="left", fill="x", expand=True, padx=6)
         self.progress_count_var = tk.StringVar(value="")
         ttk.Label(status_frame, textvariable=self.progress_count_var, width=28, anchor="e").pack(side="left")
+
+    def _build_control_bar(self) -> None:
+        frame = ttk.Frame(self.root, padding=(6, 0))
+        frame.pack(fill="x")
+        self.interrompi_button = self._tip(
+            ttk.Button(frame, text="Interrompi", command=self._on_interrompi),
+            "Ferma adesso l'operazione in corso (Indicizza/Dischi/Sincronizza), "
+            "appena finisce il file su cui si trova: tutto quello già fatto "
+            "resta nel database. Si può riprendere in seguito da dove si era "
+            "fermata con 'Riprendi'.",
+        )
+        self.interrompi_button.pack(side="left", padx=(0, 4))
+        self.riprendi_button = self._tip(
+            ttk.Button(frame, text="Riprendi", command=self._on_riprendi),
+            "Continua l'ultima operazione (Indicizza/Dischi/Sincronizza) da "
+            "dove era stata interrotta: i file già fatti vengono saltati, si "
+            "analizzano solo quelli rimasti.",
+        )
+        self.riprendi_button.pack(side="left", padx=4)
+        self.cancella_button = self._tip(
+            ttk.Button(frame, text="Cancella", command=self._on_cancella),
+            "Annulla l'ultima operazione (in corso o già finita che sia): "
+            "rimuove dal database i file che erano stati aggiunti per la "
+            "prima volta durante quell'operazione. Non tocca eventuali "
+            "cambi di tema/parole chiave, né i file segnalati come "
+            "cestinati/cancellati durante una sincronizzazione.",
+        )
+        self.cancella_button.pack(side="left", padx=4)
+        self._update_control_buttons()
+
+    def _update_control_buttons(self) -> None:
+        running_interruptible = self._busy and self._stop_event is not None
+        can_cancel = running_interruptible or (not self._busy and bool(self._new_file_ids_this_run))
+        can_resume = (not self._busy) and self._last_run is not None
+        self.interrompi_button.configure(state="normal" if running_interruptible else "disabled")
+        self.cancella_button.configure(state="normal" if can_cancel else "disabled")
+        self.riprendi_button.configure(state="normal" if can_resume else "disabled")
+
+    def _on_interrompi(self) -> None:
+        if self._stop_event is not None:
+            self._stop_event.set()
+            self.status_var.set("Interruzione in corso...")
+        self._update_control_buttons()
+
+    def _on_riprendi(self) -> None:
+        if self._last_run is None:
+            return
+        run = self._last_run
+        self.run_in_background(run["func"], on_done=run["on_done"], busy_message=run["busy_message"],
+                                interruptible=True, _resume=True)
+
+    def _on_cancella(self) -> None:
+        if self._busy and self._stop_event is not None:
+            self._cancel_requested = True
+            self._stop_event.set()
+            self.status_var.set("Annullamento in corso...")
+            self._update_control_buttons()
+        elif not self._busy and self._new_file_ids_this_run:
+            self._cleanup_cancelled_files()
+
+    def _cleanup_cancelled_files(self) -> None:
+        ids = self._new_file_ids_this_run
+        self._new_file_ids_this_run = []
+        self._last_run = None
+        self._update_control_buttons()
+        if not ids:
+            return
+        db_path = self._cancel_db_path or self.db_var.get()
+
+        def work():
+            with FileDatabase(db_path) as db:
+                for file_id in ids:
+                    db.delete_file(file_id)
+            print(f"Annullati {len(ids)} file aggiunti nell'ultima operazione.")
+
+        self.run_in_background(work, on_done=lambda _: self.refresh_keywords(then=self.refresh_themes),
+                                busy_message="Annullamento in corso...")
 
     def _choose_db(self) -> None:
         current = Path(self.db_var.get())
@@ -307,25 +393,59 @@ class FileClassifierApp:
             self.root.after(0, lambda: self._apply_progress(phase, info))
         return callback
 
+    def make_stop_check(self):
+        """Ritorna una funzione (senza argomenti) da passare come
+        'should_stop' alle funzioni di cli.py che lo accettano. Verifica lo
+        stop_event corrente ad ogni chiamata (non lo cattura subito), così
+        funziona anche su un'operazione ripresa con 'Riprendi', che ha un
+        nuovo stop_event creato da run_in_background al momento del rilancio."""
+        def check() -> bool:
+            return self._stop_event is not None and self._stop_event.is_set()
+        return check
+
     def _apply_progress(self, phase: str, info: dict) -> None:
         if phase == "index":
             self.progress_bar.configure(mode="indeterminate")
             self.progress_count_var.set(f"file elaborati: {info['indexed']}")
+            if info.get("event") == "indexed" and info.get("is_new"):
+                self._new_file_ids_this_run.append(info["file_id"])
         elif phase == "missing":
             total = info.get("total") or 1
             self.progress_bar.stop()
             self.progress_bar.configure(mode="determinate", maximum=total, value=info.get("current", 0))
             self.progress_count_var.set(f"controllo rimossi: {info.get('current', 0)}/{total}")
 
-    def run_in_background(self, func, *args, on_done=None, busy_message: str | None = None, **kwargs) -> None:
+    def run_in_background(self, func, *args, on_done=None, busy_message: str | None = None,
+                           interruptible: bool = False, _resume: bool = False, **kwargs) -> None:
         """Esegue 'func' in un thread separato, redirigendo sys.stdout nel
         pannello "Attività", senza bloccare la finestra. 'on_done' viene
         richiamato nel thread principale con il risultato (o None in caso
-        di errore, già mostrato all'utente)."""
+        di errore, già mostrato all'utente).
+
+        Se 'interruptible' è vero, l'operazione può essere fermata con
+        'Interrompi' (che fa scattare un nuovo threading.Event, da leggere
+        con make_stop_check()) e, una volta finita o fermata, può essere
+        ripresa con 'Riprendi' (richiama di nuovo esattamente la stessa
+        'func', che quindi deve farsi bastare i parametri già catturati al
+        primo avvio) oppure annullata con 'Cancella' (rimuove dal database
+        i file aggiunti durante l'operazione, tracciati da _apply_progress).
+        '_resume' è solo per uso interno di _on_riprendi: evita di
+        azzerare l'elenco dei file da annullare, che deve accumularsi
+        anche fra un'interruzione e la ripresa successiva."""
         if self._busy:
             messagebox.showinfo("Operazione in corso", "Attendi il termine dell'operazione corrente.")
             return
+        if interruptible:
+            self._stop_event = threading.Event()
+            self._cancel_db_path = self.db_var.get()
+            if not _resume:
+                self._new_file_ids_this_run = []
+            self._last_run = {"func": func, "on_done": on_done, "busy_message": busy_message}
+        else:
+            self._stop_event = None
+        self._cancel_requested = False
         self._set_busy(True, busy_message)
+        self._update_control_buttons()
 
         def worker() -> None:
             old_stdout = sys.stdout
@@ -343,12 +463,19 @@ class FileClassifierApp:
 
     def _on_background_done(self, on_done, result, error) -> None:
         self._set_busy(False)
+        cancel_requested = self._cancel_requested
+        self._cancel_requested = False
         if error is not None:
             self.log(f"Errore: {error}")
             messagebox.showerror("Errore", str(error))
+            self._update_control_buttons()
+            return
+        if cancel_requested:
+            self._cleanup_cancelled_files()
             return
         if on_done is not None:
             on_done(result)
+        self._update_control_buttons()
 
     def _make_results_tree(self, parent: tk.Widget, columns: tuple[str, ...], headings: dict[str, str]) -> ttk.Treeview:
         tree = ttk.Treeview(parent, columns=columns, show="headings", selectmode="browse")
@@ -488,16 +615,19 @@ class FileClassifierApp:
         analyze_images, only_images = self._image_mode_flags()
         db_path = self.db_var.get()
         progress_callback = self.make_progress_callback()
+        should_stop = self.make_stop_check()
 
         def work():
             with FileDatabase(db_path) as db:
                 for s in statuses:
+                    if should_stop():
+                        break
                     _cli._acquire_or_review_drive(db, s, db_path, num_themes,
                                                     analyze_images=analyze_images, only_images=only_images,
-                                                    progress_callback=progress_callback)
+                                                    progress_callback=progress_callback, should_stop=should_stop)
 
         self.run_in_background(work, on_done=lambda _: self.refresh_drives(then=self.refresh_keywords),
-                                busy_message="Analisi disco in corso...")
+                                busy_message="Analisi disco in corso...", interruptible=True)
 
     def _submit_selected_drives(self) -> None:
         indices = [int(iid) for iid in self.drives_tree.selection()]
@@ -595,6 +725,7 @@ class FileClassifierApp:
         only_images = self.index_solo_immagini.get()
         verbose = self.index_verbose.get()
         progress_callback = self.make_progress_callback()
+        should_stop = self.make_stop_check()
 
         def work():
             if all_drives:
@@ -613,11 +744,12 @@ class FileClassifierApp:
                 count, _, _, unchanged = _cli._index_roots(
                     db, roots, db_path, verbose=verbose,
                     analyze_images=analyze_images, only_images=only_images,
-                    progress_callback=progress_callback,
+                    progress_callback=progress_callback, should_stop=should_stop,
                 )
                 print(f"Indicizzati {count} file ({unchanged} invariati, saltati).")
 
-        self.run_in_background(work, on_done=lambda _: self.refresh_keywords(), busy_message="Indicizzazione in corso...")
+        self.run_in_background(work, on_done=lambda _: self.refresh_keywords(),
+                                busy_message="Indicizzazione in corso...", interruptible=True)
 
     # ------------------------------------------------------------------
     # Tab: Classifica
@@ -759,6 +891,7 @@ class FileClassifierApp:
         block_shutdown = self.sync_block_shutdown.get() or self.sync_shutdown_when_done.get()
         shutdown_when_done = self.sync_shutdown_when_done.get()
         progress_callback = self.make_progress_callback()
+        should_stop = self.make_stop_check()
 
         def work():
             with FileDatabase(db_path) as db:
@@ -782,17 +915,19 @@ class FileClassifierApp:
                         return
                     _cli._sync_once(db, roots, db_path, num_themes,
                                      analyze_images=analyze_images, only_images=only_images,
-                                     progress_callback=progress_callback)
+                                     progress_callback=progress_callback, should_stop=should_stop)
 
-                    if shutdown_when_done:
+                    if shutdown_when_done and not should_stop():
                         print(f"Il computer si spegnerà tra {shutdown_delay} secondi "
                               f"(per annullare: 'shutdown /a' su Windows).")
                         shutdown_guard.request_shutdown(delay_seconds=shutdown_delay)
+                    elif shutdown_when_done:
+                        print("Sincronizzazione interrotta: lo spegnimento automatico è stato annullato.")
 
         self.run_in_background(
             work,
             on_done=lambda _: self.refresh_keywords(then=lambda: self.refresh_themes(then=self.refresh_drives)),
-            busy_message="Sincronizzazione in corso...",
+            busy_message="Sincronizzazione in corso...", interruptible=True,
         )
 
     # ------------------------------------------------------------------

@@ -642,3 +642,74 @@ def test_sync_once_progress_callback_reports_missing_phase(tmp_path):
 
     missing_calls = [info for phase, info in calls if phase == "missing"]
     assert missing_calls == [{"current": 1, "total": 1}]
+
+
+def test_index_roots_progress_callback_reports_is_new_and_file_id(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.txt").write_text("a", encoding="utf-8")
+    db_path = tmp_path / "db.sqlite"
+
+    calls = []
+    with FileDatabase(db_path) as db:
+        cli._index_roots(db, [source], str(db_path), progress_callback=lambda phase, info: calls.append(info))
+        all_ids = [r.id for r in db.all_files()]
+
+    indexed = [info for info in calls if info["event"] == "indexed"]
+    assert len(indexed) == 1
+    assert indexed[0]["is_new"] is True
+    assert indexed[0]["file_id"] == all_ids[0]
+
+    # riaggiornando lo stesso file dopo averlo cambiato, non e' piu' "nuovo"
+    (source / "a.txt").write_text("a cambiato", encoding="utf-8")
+    calls.clear()
+    with FileDatabase(db_path) as db:
+        cli._index_roots(db, [source], str(db_path), progress_callback=lambda phase, info: calls.append(info))
+
+    indexed = [info for info in calls if info["event"] == "indexed"]
+    assert len(indexed) == 1
+    assert indexed[0]["is_new"] is False
+
+
+def test_index_roots_should_stop_halts_early_and_keeps_progress(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.txt").write_text("a", encoding="utf-8")
+    (source / "b.txt").write_text("b", encoding="utf-8")
+    (source / "c.txt").write_text("c", encoding="utf-8")
+    db_path = tmp_path / "db.sqlite"
+
+    processed = []
+
+    def should_stop():
+        return len(processed) >= 1
+
+    def callback(phase, info):
+        if info["event"] == "indexed":
+            processed.append(info["path"])
+
+    with FileDatabase(db_path) as db:
+        count, _, _, _ = cli._index_roots(db, [source], str(db_path),
+                                            progress_callback=callback, should_stop=should_stop)
+        assert count == 1
+        assert len(db.all_files()) == 1
+
+    # rilanciando senza fermarsi, completa gli altri due senza rifare il primo
+    with FileDatabase(db_path) as db:
+        count, _, _, unchanged = cli._index_roots(db, [source], str(db_path))
+        assert count == 2
+        assert unchanged == 1
+        assert len(db.all_files()) == 3
+
+
+def test_sync_once_should_stop_skips_classification_and_missing_check(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.txt").write_text("a", encoding="utf-8")
+    db_path = tmp_path / "db.sqlite"
+
+    with FileDatabase(db_path) as db:
+        cli._sync_once(db, [source], str(db_path), None, should_stop=lambda: True)
+        # should_stop e' sempre vero: _index_roots si ferma all'istante,
+        # quindi nessun file viene classificato ne' indicizzato.
+        assert db.all_files() == []

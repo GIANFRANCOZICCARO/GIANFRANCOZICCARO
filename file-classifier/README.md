@@ -445,6 +445,21 @@ stesse funzioni usate dai comandi da riga di comando descritti in questo
 file, quindi il comportamento (compreso il salto dei file invariati, il
 riconoscimento dei dischi per identità, ecc.) è identico.
 
+Passando il mouse sul titolo di ogni scheda, o su un singolo campo/pulsante,
+appare un riquadro con la spiegazione di cosa fa.
+
+Durante Dischi, Indicizza o Sincronizza (le operazioni più lunghe) sono
+disponibili tre pulsanti in alto:
+
+- **Interrompi**: ferma subito l'operazione, appena finito il file su cui si
+  trova; tutto quello già fatto resta nel database.
+- **Riprendi**: continua l'ultima operazione da dove era stata interrotta,
+  saltando i file già fatti.
+- **Cancella**: annulla l'ultima operazione (in corso o già finita): rimuove
+  dal database i file che erano stati aggiunti per la prima volta durante
+  quell'operazione (non tocca temi/parole chiave già esistenti né i file
+  segnalati come cestinati/cancellati durante una sincronizzazione).
+
 Non c'è nessun percorso da modificare: l'ambiente virtuale e il database
 vivono sempre dentro la cartella del progetto stessa (`.venv312\` e
 `file_classifier.db`, calcolati in base alla posizione dello script, non
