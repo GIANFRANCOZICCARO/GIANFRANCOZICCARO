@@ -37,9 +37,12 @@ servizi esterni.
    **file compilati** (`.exe`, `.dll`, `.pyc`, ecc.) non vengono letti in
    nessun caso, non essendo testo: restano sempre indicizzati solo per nome.
 3. **`organize`** — genera un piano per copiare (o spostare) i file in
-   cartelle `<destinazione>/<tema>/nomefile`. Di default è una simulazione
-   (**dry-run**): stampa le operazioni senza toccare i file finché non si
-   passa `--execute`.
+   cartelle `<destinazione>/<nome disco>/<tema>/nomefile` (il nome del
+   disco è l'etichetta/volume di provenienza, se nota — vedi "Riconoscimento
+   per identità del disco" più sotto — così file con lo stesso nome
+   provenienti da dischi diversi non si sovrappongono mai). Di default è una
+   simulazione (**dry-run**): stampa le operazioni senza toccare i file
+   finché non si passa `--execute`.
 4. **`query`** — ricerca full-text (SQLite FTS5) su nome file, tema e
    contenuto, con estratto testuale del punto in cui compare il termine.
 5. **`keywords` / `find` / `open` / `cerca`** — interrogano la tabella delle
@@ -242,6 +245,9 @@ Per aiutare a riconoscere un disco a colpo d'occhio (invece di affidarsi
 all'id volume, poco leggibile), `agente` mostra accanto a ogni disco anche
 il suo **nome/etichetta**, se gliene è stato assegnato uno (es. "DATI
 ESTERNI"): nella GUI compare in una colonna dedicata nella scheda Dischi.
+Lo stesso nome viene riusato da `organize` come prima sottocartella della
+destinazione, in modo che file provenienti da dischi diversi non si
+sovrappongano mai, anche se hanno lo stesso nome e lo stesso tema.
 
 Su piattaforme dove l'identità del disco non è determinabile, il
 comportamento ricade su quello precedente a questa funzionalità (confronto

@@ -26,23 +26,25 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = str(PROJECT_ROOT / "file_classifier.db")
 
 
-def _volume_registration_info(root: Path) -> tuple[str | None, str | None, str | None]:
-    """Identità di volume, radice del volume e percorso relativo per 'root',
-    da passare a add_scan_root. Ritorna (None, None, None) se non
-    determinabile (es. piattaforma non supportata): in tal caso la radice
-    viene comunque registrata, solo senza protezione dal cambio di lettera."""
+def _volume_registration_info(root: Path) -> tuple[str | None, str | None, str | None, str | None]:
+    """Identità di volume, radice del volume, percorso relativo ed
+    etichetta del volume per 'root', da passare a add_scan_root. Ritorna
+    (None, None, None, None) se non determinabile (es. piattaforma non
+    supportata): in tal caso la radice viene comunque registrata, solo
+    senza protezione dal cambio di lettera né nome riconoscibile."""
     vol_root = volume_id.get_volume_root(root)
     if vol_root is None:
-        return None, None, None
+        return None, None, None, None
     vol_id = volume_id.get_volume_id(root)
     if vol_id is None:
-        return None, None, None
+        return None, None, None, None
     try:
         rel = root.relative_to(vol_root)
         relative_path = "" if str(rel) == "." else str(rel)
     except ValueError:
         relative_path = None
-    return vol_id, str(vol_root), relative_path
+    label = volume_id.get_volume_label(root)
+    return vol_id, str(vol_root), relative_path, label
 
 
 def _remap_connected_roots(db: FileDatabase) -> list[dict]:
@@ -171,8 +173,9 @@ def _index_roots(db: FileDatabase, roots: list[Path], db_path: str, verbose: boo
     for root in roots:
         if not root.is_dir():
             continue
-        vol_id, vol_root, relative_path = _volume_registration_info(root)
-        db.add_scan_root(root, volume_id=vol_id, volume_root=vol_root, relative_path=relative_path)
+        vol_id, vol_root, relative_path, vol_label = _volume_registration_info(root)
+        db.add_scan_root(root, volume_id=vol_id, volume_root=vol_root, relative_path=relative_path,
+                          volume_label=vol_label)
         for path in iter_files(root):
             if should_stop is not None and should_stop():
                 progress("interrupted")

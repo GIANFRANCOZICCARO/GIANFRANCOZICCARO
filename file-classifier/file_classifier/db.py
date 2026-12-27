@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS scan_roots (
     path TEXT PRIMARY KEY,
     volume_id TEXT,
     volume_root TEXT,
-    relative_path TEXT
+    relative_path TEXT,
+    volume_label TEXT
 );
 CREATE TABLE IF NOT EXISTS files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,7 +123,7 @@ class FileDatabase:
         # Database creati prima del riconoscimento dei dischi per identità di
         # volume (invece che per lettera di unità/punto di montaggio).
         scan_roots_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(scan_roots)")}
-        for column in ("volume_id", "volume_root", "relative_path"):
+        for column in ("volume_id", "volume_root", "relative_path", "volume_label"):
             if column not in scan_roots_columns:
                 self._conn.execute(f"ALTER TABLE scan_roots ADD COLUMN {column} TEXT")
 
@@ -239,22 +240,27 @@ class FileDatabase:
             conn.execute("DELETE FROM files WHERE id = ?", (file_id,))
 
     def add_scan_root(self, root, volume_id: str | None = None, volume_root: str | None = None,
-                       relative_path: str | None = None) -> None:
+                       relative_path: str | None = None, volume_label: str | None = None) -> None:
         """Registra una cartella/disco come radice di scansione. volume_id è
         l'identità stabile del disco (non la lettera/mountpoint, che può
         cambiare): se nota, permette a 'sync'/'agente' di ritrovare questa
-        radice anche se il disco è ricollegato con una lettera diversa."""
+        radice anche se il disco è ricollegato con una lettera diversa.
+        volume_label è il nome/etichetta del volume (se assegnato), usato ad
+        es. da 'organizza' per distinguere i file provenienti da dischi
+        diversi anche se finiscono nello stesso tema."""
         with self.transaction() as conn:
             conn.execute(
                 """
-                INSERT INTO scan_roots (path, volume_id, volume_root, relative_path)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO scan_roots (path, volume_id, volume_root, relative_path, volume_label)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET
                     volume_id=excluded.volume_id,
                     volume_root=excluded.volume_root,
-                    relative_path=excluded.relative_path
+                    relative_path=excluded.relative_path,
+                    volume_label=excluded.volume_label
                 """,
-                (path_key(root), volume_id, path_key(volume_root) if volume_root else None, relative_path),
+                (path_key(root), volume_id, path_key(volume_root) if volume_root else None,
+                 relative_path, volume_label),
             )
 
     def scan_roots(self) -> list[str]:
@@ -264,7 +270,7 @@ class FileDatabase:
         """Le radici di scansione registrate, con l'identità di volume nota
         (se determinata al momento della registrazione)."""
         rows = self._conn.execute(
-            "SELECT path, volume_id, volume_root, relative_path FROM scan_roots"
+            "SELECT path, volume_id, volume_root, relative_path, volume_label FROM scan_roots"
         ).fetchall()
         return [dict(row) for row in rows]
 

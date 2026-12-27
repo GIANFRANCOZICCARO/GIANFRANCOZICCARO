@@ -568,7 +568,7 @@ class FileClassifierApp:
         }
         for value, text in (("normale", "Normale, solo per nome"),
                             ("con", "Normale + immagini (OCR e soggetto, più lento)"),
-                            ("solo", "Solo immagini (salta tutto il resto)")):
+                            ("solo", "Solo immagini IA (salta tutto il resto)")):
             self._tip(
                 ttk.Radiobutton(options, text=text, value=value, variable=self.drive_image_mode),
                 image_mode_help[value],
@@ -694,7 +694,7 @@ class FileClassifierApp:
             "cercabili per contenuto e non solo per nome del file.",
         ).pack(anchor="w")
         self._tip(
-            ttk.Checkbutton(tab, text="Solo immagini (salta tutti gli altri tipi di file)",
+            ttk.Checkbutton(tab, text="Solo immagini IA (salta tutti gli altri tipi di file)",
                              variable=self.index_solo_immagini),
             "Analizza solo le immagini, ignorando tutti gli altri file. Utile "
             "per completare l'analisi delle immagini in un secondo momento "
@@ -840,7 +840,7 @@ class FileClassifierApp:
             "immagini nuove trovate durante questo controllo.",
         ).pack(anchor="w")
         self._tip(
-            ttk.Checkbutton(tab, text="Solo immagini (salta tutti gli altri tipi)",
+            ttk.Checkbutton(tab, text="Solo immagini IA (salta tutti gli altri tipi)",
                              variable=self.sync_solo_immagini),
             "Durante questo controllo considera solo le immagini, ignorando "
             "gli altri tipi di file.",
@@ -943,11 +943,12 @@ class FileClassifierApp:
         self._set_tab_help(
             tab,
             "Copia (o sposta) i file già classificati in una nuova cartella, "
-            "dentro sottocartelle con il nome del tema/parole chiave assegnate. "
-            "Richiede di aver già classificato i file (scheda Classifica).",
+            "dentro sottocartelle con il nome del disco di provenienza e poi "
+            "del tema/parole chiave assegnate. Richiede di aver già "
+            "classificato i file (scheda Classifica).",
         )
 
-        ttk.Label(tab, text="Copia (o sposta) i file classificati in cartelle per tema.",
+        ttk.Label(tab, text="Copia (o sposta) i file classificati in cartelle per disco e per tema.",
                   justify="left").pack(anchor="w", pady=(0, 8))
 
         folder_frame = ttk.Frame(tab)
@@ -956,9 +957,11 @@ class FileClassifierApp:
         self.organize_dest_var = tk.StringVar(value="")
         self._tip(
             ttk.Entry(folder_frame, textvariable=self.organize_dest_var),
-            "La cartella dove creare le sottocartelle per tema. Deve essere "
-            "esterna alle cartelle sorgente dei file (non una cartella dentro "
-            "a quella che stai organizzando).",
+            "La cartella dove creare le sottocartelle per disco e per tema "
+            "(es. 'DATI ESTERNI/fatture/...'): così i file con lo stesso nome "
+            "provenienti da dischi diversi non si sovrappongono mai. Deve "
+            "essere esterna alle cartelle sorgente dei file (non una cartella "
+            "dentro a quella che stai organizzando).",
         ).pack(side="left", padx=4, fill="x", expand=True)
         self._tip(
             ttk.Button(folder_frame, text="Sfoglia...",

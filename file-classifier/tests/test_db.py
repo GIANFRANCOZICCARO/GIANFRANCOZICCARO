@@ -247,11 +247,13 @@ def test_migrates_legacy_database_without_status_column(tmp_path: Path):
 
 def test_add_scan_root_stores_volume_identity(tmp_path: Path):
     with _make_db(tmp_path) as db:
-        db.add_scan_root("/mnt/dati/documenti", volume_id="UUID-1", volume_root="/mnt/dati", relative_path="documenti")
+        db.add_scan_root("/mnt/dati/documenti", volume_id="UUID-1", volume_root="/mnt/dati",
+                          relative_path="documenti", volume_label="DATI ESTERNI")
         detail = db.scan_roots_detail()
         assert len(detail) == 1
         assert detail[0]["volume_id"] == "UUID-1"
         assert detail[0]["relative_path"] == "documenti"
+        assert detail[0]["volume_label"] == "DATI ESTERNI"
 
 
 def test_add_scan_root_without_volume_identity_defaults_to_none(tmp_path: Path):
@@ -259,15 +261,18 @@ def test_add_scan_root_without_volume_identity_defaults_to_none(tmp_path: Path):
         db.add_scan_root("/mnt/dati")
         detail = db.scan_roots_detail()
         assert detail[0]["volume_id"] is None
+        assert detail[0]["volume_label"] is None
 
 
 def test_add_scan_root_updates_identity_on_reregistration(tmp_path: Path):
     with _make_db(tmp_path) as db:
         db.add_scan_root("/mnt/dati")
-        db.add_scan_root("/mnt/dati", volume_id="UUID-1", volume_root="/mnt/dati", relative_path="")
+        db.add_scan_root("/mnt/dati", volume_id="UUID-1", volume_root="/mnt/dati", relative_path="",
+                          volume_label="DATI ESTERNI")
         detail = db.scan_roots_detail()
         assert len(detail) == 1
         assert detail[0]["volume_id"] == "UUID-1"
+        assert detail[0]["volume_label"] == "DATI ESTERNI"
 
 
 def test_update_scan_root_path_renames_root(tmp_path: Path):
