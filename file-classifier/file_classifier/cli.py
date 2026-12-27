@@ -390,6 +390,53 @@ def cmd_sync(args: argparse.Namespace) -> int:
     return 0
 
 
+def _drive_statuses(db: FileDatabase) -> list[dict]:
+    """Per ogni disco attualmente collegato: mountpoint, identità di volume
+    (se determinabile) e, se già conosciuto, le radici registrate con quella
+    stessa identità (None se è un disco nuovo). Usata da 'agente' e dalla
+    GUI per mostrare lo stesso elenco con lo stesso criterio."""
+    details = _remap_connected_roots(db)
+    roots_by_volume: dict[str, list[dict]] = {}
+    for entry in details:
+        if entry["volume_id"]:
+            roots_by_volume.setdefault(entry["volume_id"], []).append(entry)
+
+    statuses = []
+    for mountpoint in list_drives():
+        vol = volume_id.get_volume_id(Path(mountpoint))
+        known = roots_by_volume.get(vol) if vol else None
+        if known is None and vol is None:
+            # Identità non determinabile: ripiego sul confronto per
+            # percorso esatto, come prima di questa funzionalità.
+            exact = [d for d in details if path_key(d["path"]) == path_key(mountpoint)]
+            known = exact or None
+        statuses.append({"mountpoint": mountpoint, "volume_id": vol, "known": known})
+    return statuses
+
+
+def _acquire_or_review_drive(db: FileDatabase, status: dict, db_path: str, num_themes: int | None,
+                              analyze_images: bool = False, only_images: bool = False) -> None:
+    """Sottopone un singolo disco (una voce di _drive_statuses) a revisione
+    (se conosciuto) o acquisizione (se nuovo). Usata da 'agente' e dalla GUI."""
+    if status["known"]:
+        roots = [Path(e["path"]) for e in status["known"]]
+        print(f"\n=== Revisione di {status['mountpoint']} (disco già conosciuto) ===")
+        _sync_once(db, roots, db_path, num_themes, analyze_images=analyze_images, only_images=only_images)
+    else:
+        root = Path(status["mountpoint"])
+        print(f"\n=== Acquisizione di {status['mountpoint']} (disco nuovo) ===")
+        count, _, _, unchanged = _index_roots(db, [root], db_path, verbose=False,
+                                                analyze_images=analyze_images, only_images=only_images)
+        print(f"Indicizzati {count} file ({unchanged} invariati, saltati).")
+        all_records = db.all_files()
+        unclassified = [r for r in all_records if not r.theme]
+        if unclassified:
+            results = classify_files(all_records, num_themes=num_themes)
+            for result in results:
+                db.set_theme(result.file_id, result.theme, result.keywords)
+            print(f"Classificati {len(unclassified)} file.")
+
+
 def cmd_agente(args: argparse.Namespace) -> int:
     """Elenca i dischi collegati in questo momento, distinguendo quelli già
     conosciuti (stessa identità di volume di una radice già registrata, non
@@ -397,27 +444,10 @@ def cmd_agente(args: argparse.Namespace) -> int:
     quelli nuovi, e sottopone quello scelto a revisione (se conosciuto) o
     ad acquisizione (se nuovo)."""
     with FileDatabase(args.db) as db:
-        details = _remap_connected_roots(db)
-        roots_by_volume: dict[str, list[dict]] = {}
-        for entry in details:
-            if entry["volume_id"]:
-                roots_by_volume.setdefault(entry["volume_id"], []).append(entry)
-
-        connected = list_drives()
-        if not connected:
+        statuses = _drive_statuses(db)
+        if not statuses:
             print("Nessun disco individuato.", file=sys.stderr)
             return 1
-
-        statuses = []
-        for mountpoint in connected:
-            vol = volume_id.get_volume_id(Path(mountpoint))
-            known = roots_by_volume.get(vol) if vol else None
-            if known is None and vol is None:
-                # Identità non determinabile: ripiego sul confronto per
-                # percorso esatto, come prima di questa funzionalità.
-                exact = [d for d in details if path_key(d["path"]) == path_key(mountpoint)]
-                known = exact or None
-            statuses.append({"mountpoint": mountpoint, "volume_id": vol, "known": known})
 
         print("Dischi collegati:")
         for i, s in enumerate(statuses, start=1):
@@ -474,24 +504,8 @@ def cmd_agente(args: argparse.Namespace) -> int:
         only_images = args.solo_immagini
 
         for s in chosen:
-            if s["known"]:
-                roots = [Path(e["path"]) for e in s["known"]]
-                print(f"\n=== Revisione di {s['mountpoint']} (disco già conosciuto) ===")
-                _sync_once(db, roots, args.db, args.num_themes,
-                           analyze_images=analyze_images, only_images=only_images)
-            else:
-                root = Path(s["mountpoint"])
-                print(f"\n=== Acquisizione di {s['mountpoint']} (disco nuovo) ===")
-                count, _, _, unchanged = _index_roots(db, [root], args.db, verbose=False,
-                                                        analyze_images=analyze_images, only_images=only_images)
-                print(f"Indicizzati {count} file ({unchanged} invariati, saltati).")
-                all_records = db.all_files()
-                unclassified = [r for r in all_records if not r.theme]
-                if unclassified:
-                    results = classify_files(all_records, num_themes=args.num_themes)
-                    for result in results:
-                        db.set_theme(result.file_id, result.theme, result.keywords)
-                    print(f"Classificati {len(unclassified)} file.")
+            _acquire_or_review_drive(db, s, args.db, args.num_themes,
+                                      analyze_images=analyze_images, only_images=only_images)
     return 0
 
 

@@ -404,7 +404,7 @@ termine (su Linux; su macOS lo spegnimento automatico non è supportato).
 
 ## Lanciare i comandi con un'icona (desktop/barra delle applicazioni)
 
-Nella cartella `scripts/windows/` ci sono quattro script pronti per lanciare
+Nella cartella `scripts/windows/` ci sono cinque script pronti per lanciare
 i comandi più usati con un doppio clic, senza aprire un terminale:
 
 | Script | Comando | A cosa serve |
@@ -413,8 +413,26 @@ i comandi più usati con un doppio clic, senza aprire un terminale:
 | `agente.bat` | `agente` | analizza i dischi collegati (nuovi/già conosciuti) e li sottopone ad acquisizione o revisione |
 | `query.bat` | `query` | chiede dei termini e cerca nel contenuto dei file (full-text) |
 | `sync.bat` | `sync` | controlla nuovi file, cestino e cancellazioni sulle cartelle già registrate |
+| `interfaccia.bat` | interfaccia grafica | finestra unica con tutte le funzioni sopra, a pulsanti (vedi sotto) |
 
 (equivalenti per Linux/macOS in `scripts/unix/`: `cerca.sh`, `sync.sh`.)
+
+### Interfaccia grafica (tutte le funzioni in un'unica finestra)
+
+Per chi preferisce non usare il terminale, `interfaccia.bat` apre una
+finestra con una scheda per ogni funzione: **Dischi** (lo stesso elenco e le
+stesse scelte di `agente`), **Indicizza**, **Classifica**, **Sincronizza**
+(con le opzioni di spegnimento), **Organizza** (con anteprima/esecuzione),
+**Cerca** (fino a 4 parole chiave con AND/OR/NOT, elenco delle parole chiave
+disponibili con doppio clic per usarle, apri file/cartella/apri con...),
+**Contenuto (full-text)** e **Temi**. Le operazioni lunghe girano sullo
+sfondo senza bloccare la finestra, e un pannello in basso mostra quello che
+succede in tempo reale.
+
+Non introduce nulla di nuovo "sotto il cofano": richiama esattamente le
+stesse funzioni usate dai comandi da riga di comando descritti in questo
+file, quindi il comportamento (compreso il salto dei file invariati, il
+riconoscimento dei dischi per identità, ecc.) è identico.
 
 Non c'è nessun percorso da modificare: l'ambiente virtuale e il database
 vivono sempre dentro la cartella del progetto stessa (`.venv312\` e
@@ -446,12 +464,13 @@ alcun Python, lo script lo dice chiaramente e si ferma (è il solo passaggio
 che resta manuale, perché installare un programma di terze parti senza
 chiederlo non è una buona idea).
 
-### Tre pulsanti sul desktop, creati in automatico
+### Quattro pulsanti sul desktop, creati in automatico
 
 Lo script `scripts/windows/crea_collegamenti_desktop.ps1` crea da solo sul
-Desktop i collegamenti a `cerca.bat`, `agente.bat` e `query.bat` (le tre
-icone per cercare, analizzare i dischi e interrogare i contenuti).
-Va eseguito una sola volta, da PowerShell:
+Desktop i collegamenti a `cerca.bat`, `agente.bat`, `query.bat` e
+`interfaccia.bat` (le quattro icone per cercare, analizzare i dischi,
+interrogare i contenuti e aprire l'interfaccia grafica con tutte le
+funzioni). Va eseguito una sola volta, da PowerShell:
 
 ```powershell
 cd "C:\...\file-classifier\scripts\windows"
@@ -464,9 +483,9 @@ Se PowerShell si lamenta dei permessi di esecuzione:
 powershell -ExecutionPolicy Bypass -File .\crea_collegamenti_desktop.ps1
 ```
 
-Compaiono tre icone sul Desktop: **Cerca file**, **Analizza dischi**,
-**Interroga contenuti**. Da lì, per metterne una anche sulla barra delle
-applicazioni:
+Compaiono quattro icone sul Desktop: **Cerca file**, **Analizza dischi**,
+**Interroga contenuti**, **Interfaccia grafica**. Da lì, per metterne una
+anche sulla barra delle applicazioni:
 
 1. Clic destro sull'icona sul Desktop → **Aggiungi a Start** (se non
    compare "Aggiungi alla barra delle applicazioni" direttamente).
@@ -515,9 +534,10 @@ file_classifier/
   opener.py      # apertura di file/cartelle nel file manager del sistema
   cli.py         # comandi: index, drives, agente, classify, organize, sync,
                  # query, themes, keywords, find, open, cerca
+  gui.py         # interfaccia grafica (Tkinter): richiama le stesse funzioni di cli.py
 tests/           # test automatici per ciascun modulo
 scripts/
-  windows/       # cerca.bat, agente.bat, query.bat, sync.bat
+  windows/       # cerca.bat, agente.bat, query.bat, sync.bat, interfaccia.bat
                  # + _setup.bat (verifica/prepara l'ambiente, uso interno)
                  # + crea_collegamenti_desktop.ps1 (icone sul Desktop)
   unix/          # sync.sh, cerca.sh (equivalenti per Linux/macOS)
