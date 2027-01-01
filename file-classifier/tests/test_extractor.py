@@ -290,7 +290,7 @@ def test_image_classifier_runtime_error_is_non_fatal(tmp_path, monkeypatch):
     assert content.startswith("testo\n")  # seguito dal tag EXIF, sempre presente
 
 
-def test_image_missing_ocr_library_surfaces_friendly_error(tmp_path, monkeypatch):
+def test_image_missing_ocr_library_does_not_block_exif(tmp_path, monkeypatch):
     f = tmp_path / "foto.png"
     _make_png(f)
 
@@ -298,13 +298,16 @@ def test_image_missing_ocr_library_surfaces_friendly_error(tmp_path, monkeypatch
         raise ImportError("no module named easyocr")
 
     monkeypatch.setattr(extractor, "_get_ocr_reader", missing_ocr)
+    monkeypatch.setattr(extractor, "_get_image_classifier", lambda: lambda path, top_k=3: [])
 
+    # Manca l'OCR (libreria facoltativa), ma EXIF non dipende da quella
+    # libreria: l'immagine non deve risultare "solo metadati".
     content, error = extract_content(f, analyze_images=True)
-    assert content is None
-    assert "immagini" in error
+    assert error is None
+    assert "[exif:" in content
 
 
-def test_image_missing_classifier_library_surfaces_friendly_error(tmp_path, monkeypatch):
+def test_image_missing_classifier_library_does_not_block_exif(tmp_path, monkeypatch):
     f = tmp_path / "foto.png"
     _make_png(f)
 
@@ -319,8 +322,8 @@ def test_image_missing_classifier_library_surfaces_friendly_error(tmp_path, monk
     monkeypatch.setattr(extractor, "_get_image_classifier", missing_classifier)
 
     content, error = extract_content(f, analyze_images=True)
-    assert content is None
-    assert "immagini" in error
+    assert error is None
+    assert "[exif:" in content
 
 
 def test_image_missing_pillow_surfaces_friendly_error(tmp_path, monkeypatch):
@@ -332,3 +335,15 @@ def test_image_missing_pillow_surfaces_friendly_error(tmp_path, monkeypatch):
     content, error = extract_content(f, analyze_images=True)
     assert content is None
     assert "immagini" in error
+
+
+def test_ocr_support_available_false_when_library_missing(monkeypatch):
+    import importlib.util
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    assert extractor.ocr_support_available() is False
+
+
+def test_subject_recognition_available_true_when_library_present(monkeypatch):
+    import importlib.util
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+    assert extractor.subject_recognition_available() is True

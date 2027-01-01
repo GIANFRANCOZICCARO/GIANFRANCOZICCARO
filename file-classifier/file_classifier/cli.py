@@ -14,7 +14,7 @@ from .classifier import classify_files
 from .db import FileDatabase
 from .drives import list_drives
 from .extractor import IMAGE_EXTENSIONS, extract_file, iter_files
-from . import opener, shutdown_guard, volume_id
+from . import extractor, opener, shutdown_guard, volume_id
 from .organizer import build_plan, execute_plan
 from .paths import path_key, within
 from .trash import find_in_trash, trash_candidate_dirs
@@ -192,6 +192,16 @@ def _index_roots(db: FileDatabase, roots: list[Path], db_path: str, verbose: boo
             sys.stdout.flush()
         if progress_callback is not None:
             progress_callback("index", info)
+
+    if analyze_images:
+        mancanti = [nome for nome, disponibile in (
+            ("OCR", extractor.ocr_support_available()),
+            ("riconoscimento soggetto", extractor.subject_recognition_available()),
+        ) if not disponibile]
+        if mancanti:
+            print(f"Attenzione: {' e '.join(mancanti)} non disponibili (mancano librerie facoltative: "
+                  f"pip install -e \".[immagini]\"); si salvano comunque metadati EXIF"
+                  f"{' e descrizione con IA locale' if describe_images else ''} sulle immagini.", file=sys.stderr)
 
     progress("start")
     excluded = {path_key(db_path + suffix) for suffix in ("", "-wal", "-shm", "-journal")}

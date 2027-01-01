@@ -409,9 +409,11 @@ def test_reindex_with_immagini_retries_previously_unanalyzed_image(tmp_path, cap
         record = db.all_files()[0]
         assert record.indexed_at != first_indexed_at
         # Nessuna libreria di OCR/riconoscimento installata in questo
-        # ambiente: il messaggio di errore cambia comunque, a conferma che
-        # è stato davvero ritentato (non semplicemente saltato).
-        assert "immagini" in record.extraction_error
+        # ambiente: a conferma che è stato davvero ritentato (non
+        # semplicemente saltato), il contenuto ora riflette almeno EXIF,
+        # che non dipende da quelle librerie facoltative.
+        assert record.extraction_error is None
+        assert "[exif:" in record.content
 
 
 def test_reindex_skips_unchanged_image_without_immagini_flag(tmp_path, capsys):
@@ -789,3 +791,39 @@ def test_verifica_ia_prints_report(capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "llava:13b" in out
     assert "SÌ, legge le immagini" in out
+
+
+def test_index_warns_once_when_ocr_libraries_missing(tmp_path, capsys, monkeypatch):
+    from file_classifier import extractor
+    from PIL import Image
+
+    source = tmp_path / "source"
+    source.mkdir()
+    Image.new("RGB", (4, 4)).save(source / "a.png")
+    Image.new("RGB", (4, 4)).save(source / "b.png")
+    db_path = tmp_path / "db.sqlite"
+
+    monkeypatch.setattr(extractor, "ocr_support_available", lambda: False)
+    monkeypatch.setattr(extractor, "subject_recognition_available", lambda: False)
+
+    assert cli.main(["--db", str(db_path), "index", str(source), "--immagini"]) == 0
+    err = capsys.readouterr().err
+    # Un solo avviso per l'intera scansione, non uno per ciascuna delle due immagini.
+    assert err.count("OCR e riconoscimento soggetto non disponibili") == 1
+
+
+def test_index_no_ocr_warning_when_libraries_present(tmp_path, capsys, monkeypatch):
+    from file_classifier import extractor
+    from PIL import Image
+
+    source = tmp_path / "source"
+    source.mkdir()
+    Image.new("RGB", (4, 4)).save(source / "a.png")
+    db_path = tmp_path / "db.sqlite"
+
+    monkeypatch.setattr(extractor, "ocr_support_available", lambda: True)
+    monkeypatch.setattr(extractor, "subject_recognition_available", lambda: True)
+
+    assert cli.main(["--db", str(db_path), "index", str(source), "--immagini"]) == 0
+    err = capsys.readouterr().err
+    assert "non disponibili" not in err

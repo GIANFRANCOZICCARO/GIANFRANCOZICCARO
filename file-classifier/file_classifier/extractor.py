@@ -126,6 +126,20 @@ def _read_docx_file(path: Path) -> str:
 _IMMAGINI_HINT = "installare gli extra 'immagini' (pip install -e \".[immagini]\")"
 
 
+def ocr_support_available() -> bool:
+    """Vero se la libreria per l'OCR è installata (senza caricarla: solo
+    un controllo economico, utile per un avviso mostrato una volta sola
+    invece che ripetuto per ogni immagine)."""
+    import importlib.util
+    return importlib.util.find_spec("easyocr") is not None
+
+
+def subject_recognition_available() -> bool:
+    """Come ocr_support_available, per il riconoscimento del soggetto."""
+    import importlib.util
+    return importlib.util.find_spec("torchvision") is not None
+
+
 def _get_ocr_reader():
     global _ocr_reader
     if _ocr_reader is None:
@@ -231,13 +245,25 @@ def _read_image_file(path: Path, describe_images: bool = False) -> str:
         raise RuntimeError(f"supporto immagini non disponibile: {_IMMAGINI_HINT}") from exc
 
     parts = []
-    text = _ocr_text(path)
-    if text.strip():
-        parts.append(text)
+    # OCR e riconoscimento soggetto richiedono librerie facoltative in più
+    # (easyocr/torchvision) rispetto a EXIF/IA locale (che usano solo
+    # Pillow): se mancano, non devono impedire di salvare comunque EXIF e
+    # la descrizione IA, utili anche da sole. Il mancato OCR/soggetto viene
+    # segnalato una volta sola a monte (vedi ocr_support_available/
+    # subject_recognition_available), non qui file per file.
+    try:
+        text = _ocr_text(path)
+        if text.strip():
+            parts.append(text)
+    except RuntimeError:
+        pass
 
-    labels = _image_subject_labels(path)
-    if labels:
-        parts.append("[soggetto: " + ", ".join(labels) + "]")
+    try:
+        labels = _image_subject_labels(path)
+        if labels:
+            parts.append("[soggetto: " + ", ".join(labels) + "]")
+    except RuntimeError:
+        pass
 
     exif_tag = _exif_tag(path)
     if exif_tag:

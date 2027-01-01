@@ -236,9 +236,15 @@ Come trattare le immagini? [n] normale, solo per nome (default) - [c] normale + 
 - **Download al primo utilizzo**: i modelli (qualche centinaio di MB in
   totale) vengono scaricati automaticamente alla prima immagine analizzata
   e restano poi in cache; serve una connessione internet la prima volta.
-- Se l'estra non è installato, `--immagini` non blocca l'indicizzazione:
-  le immagini restano semplicemente classificate per nome, con un avviso
-  (non un errore bloccante) salvato per ciascuna.
+- Se l'estra non è installato affatto (manca anche Pillow), `--immagini`
+  non blocca l'indicizzazione: le immagini restano semplicemente
+  classificate per nome, con un avviso (non un errore bloccante) salvato
+  per ciascuna.
+- Se Pillow è installato ma mancano solo le librerie di OCR/riconoscimento
+  soggetto (`easyocr`/`torchvision`), EXIF e la descrizione con IA locale
+  vengono comunque salvati (non dipendono da quelle librerie): viene
+  mostrato un avviso una sola volta a inizio scansione, non uno per ogni
+  immagine.
 
 ## Scegliere quale disco sottoporre: `agente`
 

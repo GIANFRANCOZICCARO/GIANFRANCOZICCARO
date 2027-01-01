@@ -231,8 +231,11 @@ def test_agente_interactive_image_choice_con_immagini_enables_analysis(tmp_path,
 
     with FileDatabase(db_path) as db:
         record = db.all_files()[0]
-        assert record.content is None
-        assert "immagini" in (record.extraction_error or "")
+        # Nessuna libreria di OCR/riconoscimento installata in questo
+        # ambiente, ma EXIF non ne dipende: la scelta "con immagini" porta
+        # comunque a un'analisi riuscita, non a "solo metadati".
+        assert record.extraction_error is None
+        assert "[exif:" in record.content
 
 
 def test_agente_interactive_image_choice_normale_skips_analysis(tmp_path, monkeypatch):
