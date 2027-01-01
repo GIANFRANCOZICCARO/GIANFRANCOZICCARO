@@ -175,7 +175,7 @@ def test_image_content_includes_llm_description_when_enabled(tmp_path, monkeypat
 
     monkeypatch.setattr(extractor, "_get_ocr_reader", lambda: type("R", (), {"readtext": lambda self, p, detail=0: []})())
     monkeypatch.setattr(extractor, "_get_image_classifier", lambda: lambda path, top_k=3: [])
-    monkeypatch.setattr(llm_vision, "classify_image", lambda path: {
+    monkeypatch.setattr(llm_vision, "classify_image", lambda path, model=None: {
         "categoria": "FAMIGLIA", "sottocategoria": "", "descrizione": "Foto di famiglia al parco",
         "parole_chiave": ["famiglia", "parco"], "confidenza": 80, "errore": "",
     })

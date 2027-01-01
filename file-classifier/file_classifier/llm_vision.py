@@ -230,6 +230,23 @@ def is_available() -> bool:
     return detect_server() is not None
 
 
+def all_model_names() -> list[str]:
+    """Tutti i nomi dei modelli disponibili adesso su LM Studio e Ollama
+    insieme, utile per controllare se un modello scelto dall'utente esiste
+    davvero prima di avviare una lunga scansione."""
+    return _lmstudio_models() + _ollama_models()
+
+
+def find_server_for_model(model: str) -> str | None:
+    """In quale dei due server (lmstudio/ollama) si trova adesso il modello
+    indicato, o None se non risulta su nessuno dei due."""
+    if model in _lmstudio_models():
+        return "lmstudio"
+    if model in _ollama_models():
+        return "ollama"
+    return None
+
+
 def _prepara_immagine_base64(path: Path, max_side: int = IMAGE_MAX_SIDE) -> str:
     from PIL import Image
 
@@ -297,7 +314,11 @@ def classify_image(path: Path, server: str | None = None, model: str | None = No
     categoria/sottocategoria/descrizione/parole_chiave/confidenza/errore
     (errore vuoto in caso di successo): non solleva mai eccezioni, anche
     in caso di server non raggiungibile, timeout o risposta malformata."""
-    if server is None or model is None:
+    if model is not None and server is None:
+        server = find_server_for_model(model)
+        if server is None:
+            return {**_ERRORE_RISULTATO, "errore": f"modello '{model}' non trovato né su LM Studio né su Ollama"}
+    elif server is None or model is None:
         rilevato = detect_server()
         if rilevato is None:
             return {**_ERRORE_RISULTATO, "errore": "nessun server IA locale raggiungibile (LM Studio/Ollama)"}

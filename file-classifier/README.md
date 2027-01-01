@@ -203,6 +203,17 @@ comunque le immagini anche senza specificare `--immagini`.
 
   Nella GUI, lo stesso controllo è disponibile dal pulsante "Verifica IA
   locale" nella scheda **Dischi**.
+- **Scegliere un modello specifico**: se ne hai più di uno (es. diversi
+  per qualità/velocità), `--modello-ia` forza quello indicato invece di
+  usare automaticamente il primo disponibile:
+
+  ```bash
+  file-classifier --db archivio.db index /percorso/foto --descrivi-immagini --modello-ia llava:7b-v1.6-mistral-q4_K_M
+  ```
+
+  Il nome va scritto esattamente come mostrato da `verifica-ia` (o da
+  `ollama list`/LM Studio). Nella GUI è il campo "Modello IA" accanto alla
+  casella "Descrizione dettagliata con IA locale" (vuoto = automatico).
 
 ```bash
 file-classifier --db archivio.db index /percorso/foto --immagini

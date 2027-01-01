@@ -57,6 +57,45 @@ def test_detect_server_returns_none_when_nothing_reachable(monkeypatch):
     assert llm_vision.is_available() is False
 
 
+def test_find_server_for_model(monkeypatch):
+    monkeypatch.setattr(llm_vision, "_lmstudio_models", lambda: ["llava-1.5"])
+    monkeypatch.setattr(llm_vision, "_ollama_models", lambda: ["mistral:7b", "llava:13b"])
+
+    assert llm_vision.find_server_for_model("llava-1.5") == "lmstudio"
+    assert llm_vision.find_server_for_model("llava:13b") == "ollama"
+    assert llm_vision.find_server_for_model("modello-inesistente") is None
+
+
+def test_all_model_names(monkeypatch):
+    monkeypatch.setattr(llm_vision, "_lmstudio_models", lambda: ["llava-1.5"])
+    monkeypatch.setattr(llm_vision, "_ollama_models", lambda: ["mistral:7b"])
+    assert llm_vision.all_model_names() == ["llava-1.5", "mistral:7b"]
+
+
+def test_classify_image_with_explicit_model_resolves_server(tmp_path, monkeypatch):
+    f = tmp_path / "foto.jpg"
+    _make_jpeg(f)
+
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: "ollama")
+    monkeypatch.setattr(llm_vision, "_http_post_json",
+                         lambda url, payload, timeout: {"response": '{"categoria": "MARE"}'})
+
+    result = llm_vision.classify_image(f, model="llava:13b")
+    assert result["categoria"] == "MARE"
+    assert result["errore"] == ""
+
+
+def test_classify_image_with_unknown_explicit_model_reports_error(tmp_path, monkeypatch):
+    f = tmp_path / "foto.jpg"
+    _make_jpeg(f)
+
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: None)
+
+    result = llm_vision.classify_image(f, model="modello-inesistente")
+    assert "modello-inesistente" in result["errore"]
+    assert "non trovato" in result["errore"]
+
+
 def test_classify_image_returns_error_when_no_server(tmp_path, monkeypatch):
     f = tmp_path / "foto.jpg"
     _make_jpeg(f)

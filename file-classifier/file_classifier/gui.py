@@ -587,6 +587,16 @@ class FileClassifierApp:
             "'Normale'. Se il server non è raggiungibile, prosegue senza (le "
             "altre informazioni non vanno perse).",
         ).pack(anchor="w", pady=(4, 0))
+        modello_frame = ttk.Frame(options)
+        modello_frame.pack(anchor="w", pady=(2, 0))
+        ttk.Label(modello_frame, text="Modello IA (vuoto = automatico):").pack(side="left")
+        self.drive_modello_ia = tk.StringVar(value="")
+        self._tip(
+            ttk.Entry(modello_frame, textvariable=self.drive_modello_ia, width=30),
+            "Nome esatto del modello da usare (es. 'llava:7b-v1.6-mistral-q4_K_M'), "
+            "come mostrato da 'Verifica IA locale'. Lascia vuoto per usare "
+            "automaticamente il primo modello disponibile.",
+        ).pack(side="left", padx=4)
         self._tip(self._register_action_widget(
             ttk.Button(options, text="Verifica IA locale", command=self._verifica_ia_locale)
         ), "Controlla se LM Studio o Ollama sono avviati adesso e, per ogni "
@@ -637,12 +647,13 @@ class FileClassifierApp:
             return
         analyze_images, only_images = self._image_mode_flags()
         descrivi_richiesto = self.drive_descrivi_immagini.get()
+        modello_ia = self.drive_modello_ia.get().strip() or None
         db_path = self.db_var.get()
         progress_callback = self.make_progress_callback()
         should_stop = self.make_stop_check()
 
         def work():
-            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto)
+            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto, modello_ia)
             if warning:
                 print(f"Attenzione: {warning}")
             with FileDatabase(db_path) as db:
@@ -652,6 +663,7 @@ class FileClassifierApp:
                     _cli._acquire_or_review_drive(db, s, db_path, num_themes,
                                                     analyze_images=(analyze_images or descrivi_richiesto),
                                                     only_images=only_images, describe_images=describe_images,
+                                                    ia_model=modello_ia,
                                                     progress_callback=progress_callback, should_stop=should_stop)
 
         self.run_in_background(work, on_done=lambda _: self.refresh_drives(then=self.refresh_keywords),
@@ -749,6 +761,16 @@ class FileClassifierApp:
             "opzioni sopra. Se il server non è raggiungibile, prosegue senza "
             "(le altre informazioni non vanno perse).",
         ).pack(anchor="w")
+        modello_frame = ttk.Frame(tab)
+        modello_frame.pack(anchor="w", pady=(2, 4))
+        ttk.Label(modello_frame, text="Modello IA (vuoto = automatico):").pack(side="left")
+        self.index_modello_ia = tk.StringVar(value="")
+        self._tip(
+            ttk.Entry(modello_frame, textvariable=self.index_modello_ia, width=30),
+            "Nome esatto del modello da usare (es. 'llava:7b-v1.6-mistral-q4_K_M'), "
+            "come mostrato da 'Verifica IA locale' nella scheda Dischi. Lascia "
+            "vuoto per usare automaticamente il primo modello disponibile.",
+        ).pack(side="left", padx=4)
         self._tip(
             ttk.Checkbutton(tab, text="Modalità verbosa (un messaggio per ogni file)",
                              variable=self.index_verbose),
@@ -775,6 +797,7 @@ class FileClassifierApp:
 
         db_path = self.db_var.get()
         descrivi_richiesto = self.index_descrivi_immagini.get()
+        modello_ia = self.index_modello_ia.get().strip() or None
         analyze_images = self.index_immagini.get() or self.index_solo_immagini.get() or descrivi_richiesto
         only_images = self.index_solo_immagini.get()
         verbose = self.index_verbose.get()
@@ -794,7 +817,7 @@ class FileClassifierApp:
                     return
                 roots = [root]
 
-            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto)
+            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto, modello_ia)
             if warning:
                 print(f"Attenzione: {warning}")
 
@@ -802,7 +825,7 @@ class FileClassifierApp:
                 count, _, _, unchanged = _cli._index_roots(
                     db, roots, db_path, verbose=verbose,
                     analyze_images=analyze_images, only_images=only_images,
-                    describe_images=describe_images,
+                    describe_images=describe_images, ia_model=modello_ia,
                     progress_callback=progress_callback, should_stop=should_stop,
                 )
                 print(f"Indicizzati {count} file ({unchanged} invariati, saltati).")
@@ -911,6 +934,16 @@ class FileClassifierApp:
             "anche senza spuntare le opzioni sopra. Se il server non è "
             "raggiungibile, prosegue senza.",
         ).pack(anchor="w")
+        modello_frame = ttk.Frame(tab)
+        modello_frame.pack(anchor="w", pady=(2, 4))
+        ttk.Label(modello_frame, text="Modello IA (vuoto = automatico):").pack(side="left")
+        self.sync_modello_ia = tk.StringVar(value="")
+        self._tip(
+            ttk.Entry(modello_frame, textvariable=self.sync_modello_ia, width=30),
+            "Nome esatto del modello da usare (es. 'llava:7b-v1.6-mistral-q4_K_M'), "
+            "come mostrato da 'Verifica IA locale' nella scheda Dischi. Lascia "
+            "vuoto per usare automaticamente il primo modello disponibile.",
+        ).pack(side="left", padx=4)
 
         shutdown_frame = ttk.LabelFrame(tab, text="Spegnimento (solo Windows)", padding=6)
         shutdown_frame.pack(fill="x", pady=8)
@@ -957,6 +990,7 @@ class FileClassifierApp:
 
         db_path = self.db_var.get()
         descrivi_richiesto = self.sync_descrivi_immagini.get()
+        modello_ia = self.sync_modello_ia.get().strip() or None
         analyze_images = self.sync_immagini.get() or self.sync_solo_immagini.get() or descrivi_richiesto
         only_images = self.sync_solo_immagini.get()
         block_shutdown = self.sync_block_shutdown.get() or self.sync_shutdown_when_done.get()
@@ -965,7 +999,7 @@ class FileClassifierApp:
         should_stop = self.make_stop_check()
 
         def work():
-            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto)
+            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto, modello_ia)
             if warning:
                 print(f"Attenzione: {warning}")
 
@@ -990,7 +1024,7 @@ class FileClassifierApp:
                         return
                     _cli._sync_once(db, roots, db_path, num_themes,
                                      analyze_images=analyze_images, only_images=only_images,
-                                     describe_images=describe_images,
+                                     describe_images=describe_images, ia_model=modello_ia,
                                      progress_callback=progress_callback, should_stop=should_stop)
 
                     if shutdown_when_done and not should_stop():

@@ -762,7 +762,7 @@ def test_index_descrivi_immagini_adds_llm_description_to_content(tmp_path, monke
     source.mkdir()
     _make_image_with_fake_ocr(monkeypatch, source)
     monkeypatch.setattr(llm_vision, "is_available", lambda: True)
-    monkeypatch.setattr(llm_vision, "classify_image", lambda path: {
+    monkeypatch.setattr(llm_vision, "classify_image", lambda path, model=None: {
         "categoria": "NATURA_PAESAGGI", "sottocategoria": "", "descrizione": "Un paesaggio verde",
         "parole_chiave": ["natura", "verde"], "confidenza": 60, "errore": "",
     })
@@ -776,8 +776,68 @@ def test_index_descrivi_immagini_adds_llm_description_to_content(tmp_path, monke
         assert "categoria IA: NATURA_PAESAGGI" in record.content
 
 
+def test_index_modello_ia_is_passed_through_to_classify_image(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    source = tmp_path / "source"
+    source.mkdir()
+    _make_image_with_fake_ocr(monkeypatch, source)
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: "ollama")
+
+    modelli_usati = []
+
+    def fake_classify(path, model=None):
+        modelli_usati.append(model)
+        return {"categoria": "MARE", "sottocategoria": "", "descrizione": "Mare", "parole_chiave": [], "confidenza": 50, "errore": ""}
+
+    monkeypatch.setattr(llm_vision, "classify_image", fake_classify)
+    db_path = tmp_path / "db.sqlite"
+
+    assert cli.main(["--db", str(db_path), "index", str(source),
+                      "--descrivi-immagini", "--modello-ia", "llava:7b-v1.6-mistral-q4_K_M"]) == 0
+
+    assert modelli_usati == ["llava:7b-v1.6-mistral-q4_K_M"]
+
+
+def test_index_modello_ia_not_found_skips_description(tmp_path, capsys, monkeypatch):
+    from file_classifier import llm_vision
+
+    source = tmp_path / "source"
+    source.mkdir()
+    _make_image_with_fake_ocr(monkeypatch, source)
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: None)
+    db_path = tmp_path / "db.sqlite"
+
+    assert cli.main(["--db", str(db_path), "index", str(source),
+                      "--descrivi-immagini", "--modello-ia", "modello-fantasma"]) == 0
+    err = capsys.readouterr().err
+    assert "modello-fantasma" in err
+    assert "non risulta tra i modelli disponibili" in err
+
+    with FileDatabase(db_path) as db:
+        record = db.all_files()[0]
+        assert "categoria IA:" not in (record.content or "")
+
+
 def test_resolve_describe_images_false_when_not_requested():
     assert cli._resolve_describe_images(False) == (False, None)
+
+
+def test_resolve_describe_images_with_model_found(monkeypatch):
+    from file_classifier import llm_vision
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: "ollama")
+
+    assert cli._resolve_describe_images(True, "llava:13b") == (True, None)
+
+
+def test_resolve_describe_images_with_model_not_found(monkeypatch):
+    from file_classifier import llm_vision
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: None)
+
+    attivo, avviso = cli._resolve_describe_images(True, "modello-inesistente")
+    assert attivo is False
+    assert "modello-inesistente" in avviso
+    assert "verifica-ia" in avviso
 
 
 def test_verifica_ia_prints_report(capsys, monkeypatch):
