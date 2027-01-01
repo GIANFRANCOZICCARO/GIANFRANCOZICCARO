@@ -574,6 +574,20 @@ class FileClassifierApp:
                 image_mode_help[value],
             ).pack(anchor="w")
 
+        self.drive_descrivi_immagini = tk.BooleanVar(value=False)
+        self._tip(
+            ttk.Checkbutton(options, text="+ Descrizione dettagliata con IA locale (LM Studio/Ollama)",
+                             variable=self.drive_descrivi_immagini),
+            "Per ogni immagine chiede a un'IA 'con visione' già avviata sul "
+            "computer (LM Studio o Ollama, con un modello che legge le "
+            "immagini) una descrizione dettagliata in italiano e una categoria "
+            "(es. FAMIGLIA, MARE, DOCUMENTI): molto più lenta (anche minuti per "
+            "immagine), ma aggiunge molte più informazioni di OCR/soggetto da "
+            "sola. Analizza comunque le immagini anche se sopra è selezionato "
+            "'Normale'. Se il server non è raggiungibile, prosegue senza (le "
+            "altre informazioni non vanno perse).",
+        ).pack(anchor="w", pady=(4, 0))
+
         buttons = ttk.Frame(tab)
         buttons.pack(fill="x", pady=6)
         self._tip(self._register_action_widget(
@@ -617,17 +631,22 @@ class FileClassifierApp:
         except ValueError:
             return
         analyze_images, only_images = self._image_mode_flags()
+        descrivi_richiesto = self.drive_descrivi_immagini.get()
         db_path = self.db_var.get()
         progress_callback = self.make_progress_callback()
         should_stop = self.make_stop_check()
 
         def work():
+            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto)
+            if warning:
+                print(f"Attenzione: {warning}")
             with FileDatabase(db_path) as db:
                 for s in statuses:
                     if should_stop():
                         break
                     _cli._acquire_or_review_drive(db, s, db_path, num_themes,
-                                                    analyze_images=analyze_images, only_images=only_images,
+                                                    analyze_images=(analyze_images or descrivi_richiesto),
+                                                    only_images=only_images, describe_images=describe_images,
                                                     progress_callback=progress_callback, should_stop=should_stop)
 
         self.run_in_background(work, on_done=lambda _: self.refresh_drives(then=self.refresh_keywords),
@@ -700,6 +719,19 @@ class FileClassifierApp:
             "per completare l'analisi delle immagini in un secondo momento "
             "senza rianalizzare il resto.",
         ).pack(anchor="w")
+        self.index_descrivi_immagini = tk.BooleanVar(value=False)
+        self._tip(
+            ttk.Checkbutton(tab, text="+ Descrizione dettagliata con IA locale (LM Studio/Ollama)",
+                             variable=self.index_descrivi_immagini),
+            "Per ogni immagine chiede a un'IA 'con visione' già avviata sul "
+            "computer (LM Studio o Ollama, con un modello che legge le "
+            "immagini) una descrizione dettagliata in italiano e una categoria "
+            "(es. FAMIGLIA, MARE, DOCUMENTI): molto più lenta (anche minuti per "
+            "immagine), ma aggiunge molte più informazioni di OCR/soggetto da "
+            "sola. Analizza comunque le immagini anche senza spuntare le "
+            "opzioni sopra. Se il server non è raggiungibile, prosegue senza "
+            "(le altre informazioni non vanno perse).",
+        ).pack(anchor="w")
         self._tip(
             ttk.Checkbutton(tab, text="Modalità verbosa (un messaggio per ogni file)",
                              variable=self.index_verbose),
@@ -725,7 +757,8 @@ class FileClassifierApp:
             return
 
         db_path = self.db_var.get()
-        analyze_images = self.index_immagini.get() or self.index_solo_immagini.get()
+        descrivi_richiesto = self.index_descrivi_immagini.get()
+        analyze_images = self.index_immagini.get() or self.index_solo_immagini.get() or descrivi_richiesto
         only_images = self.index_solo_immagini.get()
         verbose = self.index_verbose.get()
         progress_callback = self.make_progress_callback()
@@ -744,10 +777,15 @@ class FileClassifierApp:
                     return
                 roots = [root]
 
+            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto)
+            if warning:
+                print(f"Attenzione: {warning}")
+
             with FileDatabase(db_path) as db:
                 count, _, _, unchanged = _cli._index_roots(
                     db, roots, db_path, verbose=verbose,
                     analyze_images=analyze_images, only_images=only_images,
+                    describe_images=describe_images,
                     progress_callback=progress_callback, should_stop=should_stop,
                 )
                 print(f"Indicizzati {count} file ({unchanged} invariati, saltati).")
@@ -845,6 +883,17 @@ class FileClassifierApp:
             "Durante questo controllo considera solo le immagini, ignorando "
             "gli altri tipi di file.",
         ).pack(anchor="w")
+        self.sync_descrivi_immagini = tk.BooleanVar(value=False)
+        self._tip(
+            ttk.Checkbutton(tab, text="+ Descrizione dettagliata con IA locale (LM Studio/Ollama)",
+                             variable=self.sync_descrivi_immagini),
+            "Per ogni immagine nuova chiede a un'IA 'con visione' già avviata "
+            "sul computer (LM Studio o Ollama, con un modello che legge le "
+            "immagini) una descrizione dettagliata e una categoria: molto più "
+            "lenta (anche minuti per immagine). Analizza comunque le immagini "
+            "anche senza spuntare le opzioni sopra. Se il server non è "
+            "raggiungibile, prosegue senza.",
+        ).pack(anchor="w")
 
         shutdown_frame = ttk.LabelFrame(tab, text="Spegnimento (solo Windows)", padding=6)
         shutdown_frame.pack(fill="x", pady=8)
@@ -890,7 +939,8 @@ class FileClassifierApp:
             return
 
         db_path = self.db_var.get()
-        analyze_images = self.sync_immagini.get() or self.sync_solo_immagini.get()
+        descrivi_richiesto = self.sync_descrivi_immagini.get()
+        analyze_images = self.sync_immagini.get() or self.sync_solo_immagini.get() or descrivi_richiesto
         only_images = self.sync_solo_immagini.get()
         block_shutdown = self.sync_block_shutdown.get() or self.sync_shutdown_when_done.get()
         shutdown_when_done = self.sync_shutdown_when_done.get()
@@ -898,6 +948,10 @@ class FileClassifierApp:
         should_stop = self.make_stop_check()
 
         def work():
+            describe_images, warning = _cli._resolve_describe_images(descrivi_richiesto)
+            if warning:
+                print(f"Attenzione: {warning}")
+
             with FileDatabase(db_path) as db:
                 if not db.scan_roots():
                     print("Nessuna cartella/disco registrato. Usa prima 'Indicizza' o 'Dischi'.")
@@ -919,6 +973,7 @@ class FileClassifierApp:
                         return
                     _cli._sync_once(db, roots, db_path, num_themes,
                                      analyze_images=analyze_images, only_images=only_images,
+                                     describe_images=describe_images,
                                      progress_callback=progress_callback, should_stop=should_stop)
 
                     if shutdown_when_done and not should_stop():

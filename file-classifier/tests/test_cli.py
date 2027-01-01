@@ -713,3 +713,66 @@ def test_sync_once_should_stop_skips_classification_and_missing_check(tmp_path):
         # should_stop e' sempre vero: _index_roots si ferma all'istante,
         # quindi nessun file viene classificato ne' indicizzato.
         assert db.all_files() == []
+
+
+def _make_image_with_fake_ocr(monkeypatch, source: Path, *, labels=None) -> None:
+    """Crea un'immagine di test e azzera OCR/riconoscimento soggetto (librerie
+    non installate in questo ambiente di test), così l'estrazione prosegue
+    fino a EXIF/IA locale invece di fallire subito per libreria mancante."""
+    from file_classifier import extractor
+    from PIL import Image
+
+    Image.new("RGB", (4, 4)).save(source / "foto.png")
+
+    class FakeReader:
+        def readtext(self, path, detail=0):
+            return []
+
+    monkeypatch.setattr(extractor, "_get_ocr_reader", lambda: FakeReader())
+    monkeypatch.setattr(extractor, "_get_image_classifier", lambda: lambda path, top_k=3: labels or [])
+
+
+def test_index_descrivi_immagini_without_server_falls_back_gracefully(tmp_path, capsys, monkeypatch):
+    from file_classifier import llm_vision
+
+    source = tmp_path / "source"
+    source.mkdir()
+    _make_image_with_fake_ocr(monkeypatch, source)
+    monkeypatch.setattr(llm_vision, "is_available", lambda: False)
+    db_path = tmp_path / "db.sqlite"
+
+    assert cli.main(["--db", str(db_path), "index", str(source), "--descrivi-immagini"]) == 0
+    err = capsys.readouterr().err
+    assert "nessun server IA locale raggiungibile" in err
+
+    with FileDatabase(db_path) as db:
+        record = db.all_files()[0]
+        # --descrivi-immagini implica comunque --immagini: l'EXIF resta indicizzato.
+        assert record.content is not None
+        assert "[exif:" in record.content
+        assert "categoria IA:" not in record.content
+
+
+def test_index_descrivi_immagini_adds_llm_description_to_content(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    source = tmp_path / "source"
+    source.mkdir()
+    _make_image_with_fake_ocr(monkeypatch, source)
+    monkeypatch.setattr(llm_vision, "is_available", lambda: True)
+    monkeypatch.setattr(llm_vision, "classify_image", lambda path: {
+        "categoria": "NATURA_PAESAGGI", "sottocategoria": "", "descrizione": "Un paesaggio verde",
+        "parole_chiave": ["natura", "verde"], "confidenza": 60, "errore": "",
+    })
+    db_path = tmp_path / "db.sqlite"
+
+    assert cli.main(["--db", str(db_path), "index", str(source), "--descrivi-immagini"]) == 0
+
+    with FileDatabase(db_path) as db:
+        record = db.all_files()[0]
+        assert "Un paesaggio verde" in record.content
+        assert "categoria IA: NATURA_PAESAGGI" in record.content
+
+
+def test_resolve_describe_images_false_when_not_requested():
+    assert cli._resolve_describe_images(False) == (False, None)

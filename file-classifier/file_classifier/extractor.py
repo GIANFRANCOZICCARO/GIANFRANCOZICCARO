@@ -194,7 +194,37 @@ def _image_subject_labels(path: Path, top_k: int = 3) -> list[str]:
     return [translate_label(label) for label in labels]
 
 
-def _read_image_file(path: Path) -> str:
+def _exif_tag(path: Path) -> str:
+    """Riga con anno/fotocamera/GPS/probabile-screenshot-o-social, da
+    aggiungere al contenuto indicizzato. Non solleva mai eccezioni: è
+    un'informazione aggiuntiva, un EXIF illeggibile non deve far fallire
+    l'indicizzazione dell'immagine."""
+    from . import exif_info
+
+    try:
+        info = exif_info.read_exif(path)
+        flags = exif_info.classify_flags(path, info)
+        return exif_info.format_tag(info, flags)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _llm_description_tag(path: Path) -> str:
+    """Descrizione dettagliata del contenuto via IA locale (LM Studio/
+    Ollama), se raggiungibile. Non solleva mai eccezioni: un singolo file
+    non descrivibile (server caduto a metà indicizzazione, immagine
+    illeggibile, timeout) non deve far fallire l'indicizzazione, che deve
+    comunque salvare OCR/soggetto/EXIF già raccolti per quel file."""
+    from . import llm_vision
+
+    try:
+        result = llm_vision.classify_image(path)
+        return llm_vision.format_tag(result)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _read_image_file(path: Path, describe_images: bool = False) -> str:
     try:
         from PIL import Image  # noqa: F401 - verifica solo che Pillow sia installato
     except ImportError as exc:
@@ -209,10 +239,20 @@ def _read_image_file(path: Path) -> str:
     if labels:
         parts.append("[soggetto: " + ", ".join(labels) + "]")
 
+    exif_tag = _exif_tag(path)
+    if exif_tag:
+        parts.append(exif_tag)
+
+    if describe_images:
+        llm_tag = _llm_description_tag(path)
+        if llm_tag:
+            parts.append(llm_tag)
+
     return "\n".join(parts)
 
 
-def extract_content(path: Path, analyze_images: bool = False) -> tuple[str | None, str | None]:
+def extract_content(path: Path, analyze_images: bool = False,
+                     describe_images: bool = False) -> tuple[str | None, str | None]:
     """Ritorna (contenuto, errore). Uno dei due è sempre None."""
     ext = path.suffix.lower()
     try:
@@ -225,7 +265,7 @@ def extract_content(path: Path, analyze_images: bool = False) -> tuple[str | Non
         elif ext == ".docx":
             content = _read_docx_file(path)
         elif ext in IMAGE_EXTENSIONS and analyze_images:
-            content = _read_image_file(path)
+            content = _read_image_file(path, describe_images=describe_images)
         else:
             return None, f"tipo di file non supportato: {ext or '(nessuna estensione)'}"
     except Exception as exc:  # noqa: BLE001 - vogliamo comunque indicizzare i metadati
@@ -236,9 +276,9 @@ def extract_content(path: Path, analyze_images: bool = False) -> tuple[str | Non
     return content, None
 
 
-def extract_file(path: Path, analyze_images: bool = False) -> ExtractedFile:
+def extract_file(path: Path, analyze_images: bool = False, describe_images: bool = False) -> ExtractedFile:
     stat = path.stat()
-    content, error = extract_content(path, analyze_images=analyze_images)
+    content, error = extract_content(path, analyze_images=analyze_images, describe_images=describe_images)
     return ExtractedFile(
         path=path,
         filename=path.name,

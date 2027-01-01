@@ -156,6 +156,43 @@ file):
   non una descrizione accurata — utili per raggruppare, non per un
   catalogo fotografico dettagliato. Se una singola etichetta non ha una
   traduzione nota resta in inglese, invece di sparire).
+- **Metadati EXIF**: se la foto li contiene, vengono estratti anno dello
+  scatto, marca/modello della fotocamera e presenza di GPS, oltre ad
+  alcune etichette utili a colpo d'occhio (`senza-exif`, `senza-gps`,
+  `probabile-screenshot`, `probabile-social` se il software è
+  WhatsApp/Instagram/Facebook). Cercabili come il resto del contenuto
+  (es. `file-classifier query "anno-2019"` o `"probabile-screenshot"`).
+
+## Descrizione dettagliata delle immagini con un'IA locale (opzionale)
+
+Oltre a OCR/soggetto/EXIF (sempre gratuiti e automatici con `--immagini`),
+c'è un quarto livello, ancora più dettagliato ma molto più lento: il flag
+`--descrivi-immagini` su `index`, `sync` o `agente` fa descrivere ogni
+immagine a un'IA "con visione" che gira **in locale sul computer**
+(nessuna foto esce da qui), tramite **LM Studio** o **Ollama** già
+installati e avviati con un modello che legge le immagini (es. un modello
+della famiglia "vision" o "llava").
+
+```bash
+file-classifier --db archivio.db index /percorso/foto --descrivi-immagini
+```
+
+Per ogni immagine, l'IA restituisce una descrizione in italiano, una
+categoria (es. `FAMIGLIA`, `MARE`, `DOCUMENTI`, `SCREENSHOT`...) e alcune
+parole chiave, che vengono aggiunte al contenuto indicizzato (quindi
+cercabili, e usate anche per i temi). `--descrivi-immagini` analizza
+comunque le immagini anche senza specificare `--immagini`.
+
+**Avvertenze importanti**:
+- **Molto più lento di OCR/soggetto**: può richiedere anche qualche
+  minuto per immagine, a seconda del modello e del computer; pensato per
+  collezioni piccole o per un secondo passaggio mirato, non per
+  indicizzare in un colpo solo migliaia di foto.
+- **Richiede LM Studio o Ollama già avviati**: se nessuno dei due
+  risponde (controllato su `http://localhost:1234` per LM Studio e
+  `http://localhost:11434` per Ollama), viene mostrato un avviso e
+  l'indicizzazione prosegue normalmente, senza la descrizione IA (OCR,
+  soggetto ed EXIF restano comunque salvati).
 
 ```bash
 file-classifier --db archivio.db index /percorso/foto --immagini

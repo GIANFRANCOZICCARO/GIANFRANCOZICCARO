@@ -106,12 +106,34 @@ def _resolve_connected_roots(db: FileDatabase, announce_skipped: bool = True) ->
     return roots
 
 
-def _is_unchanged(path: Path, record, analyze_images: bool) -> bool:
+def _resolve_describe_images(requested: bool) -> tuple[bool, str | None]:
+    """Se richiesta, verifica che un server IA locale (LM Studio o Ollama)
+    sia raggiungibile adesso. Ritorna (attiva, avviso): se il server non è
+    raggiungibile, 'attiva' è False e 'avviso' spiega perché, in modo che il
+    chiamante (riga di comando o GUI) possa mostrarlo e proseguire senza la
+    descrizione IA, invece di bloccare l'intera indicizzazione per una
+    funzione opzionale (OCR/soggetto/EXIF restano comunque utili)."""
+    if not requested:
+        return False, None
+    from . import llm_vision
+    if llm_vision.is_available():
+        return True, None
+    return False, (
+        "--descrivi-immagini richiesto ma nessun server IA locale raggiungibile "
+        "(LM Studio su http://localhost:1234 o Ollama su http://localhost:11434). "
+        "Avvialo con un modello che legge le immagini e rilancia se vuoi anche la "
+        "descrizione dettagliata: si procede senza."
+    )
+
+
+def _is_unchanged(path: Path, record, analyze_images: bool, describe_images: bool = False) -> bool:
     """Vero se 'path' è lo stesso file già indicizzato in 'record' (stessa
     data di modifica e dimensione): si può saltare la rilettura/analisi.
-    Eccezione: se si richiede l'analisi delle immagini ma quel file non è
+    Eccezioni: se si richiede l'analisi delle immagini ma quel file non è
     ancora stato analizzato con successo (es. prima indicizzato senza
-    --immagini, o libreria non disponibile all'epoca), va comunque
+    --immagini, o libreria non disponibile all'epoca), o si richiede la
+    descrizione con IA locale ma quel file non l'ha ancora (es. prima
+    indicizzato senza IA locale attiva/raggiungibile), va comunque
     ritentato, anche se invariato."""
     try:
         stat = path.stat()
@@ -121,14 +143,17 @@ def _is_unchanged(path: Path, record, analyze_images: bool) -> bool:
         return False
     if record.size_bytes != stat.st_size:
         return False
-    if analyze_images and path.suffix.lower() in IMAGE_EXTENSIONS and record.content is None:
-        return False
+    if path.suffix.lower() in IMAGE_EXTENSIONS:
+        if analyze_images and record.content is None:
+            return False
+        if describe_images and "categoria IA:" not in (record.content or ""):
+            return False
     return True
 
 
 def _index_roots(db: FileDatabase, roots: list[Path], db_path: str, verbose: bool = False,
                   show_progress: bool = True, analyze_images: bool = False,
-                  only_images: bool = False, progress_callback=None,
+                  only_images: bool = False, describe_images: bool = False, progress_callback=None,
                   should_stop=None) -> tuple[int, int, int, int]:
     """Scansiona le radici indicate e aggiorna il database, saltando i file
     già indicizzati che non sono cambiati (stessa data di modifica e
@@ -186,13 +211,13 @@ def _index_roots(db: FileDatabase, roots: list[Path], db_path: str, verbose: boo
                 continue
 
             existing = known.get(path_key(path))
-            if existing is not None and _is_unchanged(path, existing, analyze_images):
+            if existing is not None and _is_unchanged(path, existing, analyze_images, describe_images):
                 unchanged += 1
                 continue
 
             progress("processing", path)
             try:
-                extracted = extract_file(path, analyze_images=analyze_images)
+                extracted = extract_file(path, analyze_images=analyze_images, describe_images=describe_images)
             except OSError as exc:
                 skipped += 1
                 progress("skipped", path)
@@ -240,11 +265,15 @@ def cmd_index(args: argparse.Namespace) -> int:
             return 1
         roots = [root]
 
+    describe_images, warning = _resolve_describe_images(args.descrivi_immagini)
+    if warning:
+        print(f"Attenzione: {warning}", file=sys.stderr)
     with FileDatabase(args.db) as db:
         count, _, _, unchanged = _index_roots(
             db, roots, args.db, verbose=args.verbose,
-            analyze_images=(args.immagini or args.solo_immagini),
+            analyze_images=(args.immagini or args.solo_immagini or args.descrivi_immagini),
             only_images=args.solo_immagini,
+            describe_images=describe_images,
         )
         print(f"Indicizzati {count} file in '{args.db}' ({unchanged} invariati, saltati).")
     return 0
@@ -305,13 +334,14 @@ def cmd_organize(args: argparse.Namespace) -> int:
 
 
 def _sync_once(db: FileDatabase, roots: list[Path], db_path: str, num_themes: int | None,
-                analyze_images: bool = False, only_images: bool = False, progress_callback=None,
-                should_stop=None) -> None:
+                analyze_images: bool = False, only_images: bool = False, describe_images: bool = False,
+                progress_callback=None, should_stop=None) -> None:
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print(f"[{timestamp}] Sincronizzazione in corso su {len(roots)} cartella/e registrata/e...")
 
     new_count, _, _, unchanged_count = _index_roots(db, roots, db_path, verbose=False,
                                                       analyze_images=analyze_images, only_images=only_images,
+                                                      describe_images=describe_images,
                                                       progress_callback=progress_callback, should_stop=should_stop)
 
     if should_stop is not None and should_stop():
@@ -370,6 +400,9 @@ def cmd_sync(args: argparse.Namespace) -> int:
         return 1
 
     block_shutdown = args.block_shutdown or args.shutdown_when_done
+    describe_images, warning = _resolve_describe_images(args.descrivi_immagini)
+    if warning:
+        print(f"Attenzione: {warning}", file=sys.stderr)
 
     with FileDatabase(args.db) as db:
         if not db.scan_roots():
@@ -401,8 +434,9 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     print(msg + " Nuovo tentativo al prossimo giro.", file=sys.stderr)
                 else:
                     _sync_once(db, roots, args.db, args.num_themes,
-                               analyze_images=(args.immagini or args.solo_immagini),
-                               only_images=args.solo_immagini)
+                               analyze_images=(args.immagini or args.solo_immagini or args.descrivi_immagini),
+                               only_images=args.solo_immagini,
+                               describe_images=describe_images)
                 if not args.loop:
                     break
                 next_run = datetime.now() + timedelta(hours=args.interval)
@@ -452,6 +486,7 @@ def _drive_statuses(db: FileDatabase) -> list[dict]:
 
 def _acquire_or_review_drive(db: FileDatabase, status: dict, db_path: str, num_themes: int | None,
                               analyze_images: bool = False, only_images: bool = False,
+                              describe_images: bool = False,
                               progress_callback=None, should_stop=None) -> None:
     """Sottopone un singolo disco (una voce di _drive_statuses) a revisione
     (se conosciuto) o acquisizione (se nuovo). Usata da 'agente' e dalla GUI."""
@@ -459,12 +494,13 @@ def _acquire_or_review_drive(db: FileDatabase, status: dict, db_path: str, num_t
         roots = [Path(e["path"]) for e in status["known"]]
         print(f"\n=== Revisione di {status['mountpoint']} (disco già conosciuto) ===")
         _sync_once(db, roots, db_path, num_themes, analyze_images=analyze_images, only_images=only_images,
-                   progress_callback=progress_callback, should_stop=should_stop)
+                   describe_images=describe_images, progress_callback=progress_callback, should_stop=should_stop)
     else:
         root = Path(status["mountpoint"])
         print(f"\n=== Acquisizione di {status['mountpoint']} (disco nuovo) ===")
         count, _, _, unchanged = _index_roots(db, [root], db_path, verbose=False,
                                                 analyze_images=analyze_images, only_images=only_images,
+                                                describe_images=describe_images,
                                                 progress_callback=progress_callback, should_stop=should_stop)
         print(f"Indicizzati {count} file ({unchanged} invariati, saltati).")
         if should_stop is not None and should_stop():
@@ -542,12 +578,16 @@ def cmd_agente(args: argparse.Namespace) -> int:
                 elif risposta in ("c", "con", "immagini", "con immagini"):
                     args.immagini = True
 
-        analyze_images = args.immagini or args.solo_immagini
+        describe_images, warning = _resolve_describe_images(args.descrivi_immagini)
+        if warning:
+            print(f"Attenzione: {warning}", file=sys.stderr)
+        analyze_images = args.immagini or args.solo_immagini or args.descrivi_immagini
         only_images = args.solo_immagini
 
         for s in chosen:
             _acquire_or_review_drive(db, s, args.db, args.num_themes,
-                                      analyze_images=analyze_images, only_images=only_images)
+                                      analyze_images=analyze_images, only_images=only_images,
+                                      describe_images=describe_images)
     return 0
 
 
@@ -759,6 +799,10 @@ def build_parser() -> argparse.ArgumentParser:
                                "richiede 'pip install -e \".[immagini]\"', rallenta molto l'indicizzazione")
     p_index.add_argument("--solo-immagini", action="store_true",
                           help="indicizza (e analizza) solo i file immagine, saltando tutti gli altri tipi")
+    p_index.add_argument("--descrivi-immagini", action="store_true",
+                          help="descrizione dettagliata del contenuto delle immagini tramite un'IA locale "
+                               "(LM Studio o Ollama, da avviare prima con un modello che legge le immagini); "
+                               "molto più lento (anche minuti per immagine), implica --immagini")
     p_index.add_argument("-v", "--verbose", action="store_true")
     p_index.set_defaults(func=cmd_index)
 
@@ -790,6 +834,10 @@ def build_parser() -> argparse.ArgumentParser:
                               "richiede 'pip install -e \".[immagini]\"', rallenta molto la sincronizzazione")
     p_sync.add_argument("--solo-immagini", action="store_true",
                          help="indicizza (e analizza) solo i file immagine nuovi, saltando tutti gli altri tipi")
+    p_sync.add_argument("--descrivi-immagini", action="store_true",
+                         help="descrizione dettagliata del contenuto delle immagini nuove tramite un'IA locale "
+                              "(LM Studio o Ollama, da avviare prima con un modello che legge le immagini); "
+                              "molto più lento (anche minuti per immagine), implica --immagini")
     p_sync.set_defaults(func=cmd_sync)
 
     p_query = sub.add_parser("query", help="cerca nei contenuti indicizzati (full-text)")
@@ -831,6 +879,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_agente.add_argument("--solo-immagini", action="store_true",
                            help="analizza solo i file immagine, saltando tutti gli altri tipi "
                                 "(se non specificato né questo né --immagini, verrà chiesto interattivamente)")
+    p_agente.add_argument("--descrivi-immagini", action="store_true",
+                           help="descrizione dettagliata del contenuto delle immagini tramite un'IA locale "
+                                "(LM Studio o Ollama, da avviare prima con un modello che legge le immagini); "
+                                "molto più lento (anche minuti per immagine), implica --immagini")
     p_agente.set_defaults(func=cmd_agente)
 
     return parser

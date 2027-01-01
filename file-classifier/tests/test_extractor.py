@@ -145,6 +145,84 @@ def test_image_subject_labels_are_translated_to_italian(tmp_path, monkeypatch):
     assert "[soggetto: golden retriever, computer portatile, caffè espresso]" in content
 
 
+def test_image_content_includes_exif_tag(tmp_path, monkeypatch):
+    from PIL import Image
+
+    f = tmp_path / "foto.jpg"
+    exif = Image.Exif()
+    exif[271] = "Canon"  # Make
+    exif[272] = "EOS R5"  # Model
+    exif[36867] = "2024:05:18 12:30:22"  # DateTimeOriginal
+    Image.new("RGB", (8, 8)).save(f, format="JPEG", exif=exif.tobytes())
+
+    class FakeReader:
+        def readtext(self, path, detail=0):
+            return []
+
+    monkeypatch.setattr(extractor, "_get_ocr_reader", lambda: FakeReader())
+    monkeypatch.setattr(extractor, "_get_image_classifier", lambda: lambda path, top_k=3: [])
+
+    content, error = extract_content(f, analyze_images=True)
+    assert error is None
+    assert content == "[exif: anno-2024, fotocamera: Canon EOS R5, senza-gps]"
+
+
+def test_image_content_includes_llm_description_when_enabled(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "foto.png"
+    _make_png(f)
+
+    monkeypatch.setattr(extractor, "_get_ocr_reader", lambda: type("R", (), {"readtext": lambda self, p, detail=0: []})())
+    monkeypatch.setattr(extractor, "_get_image_classifier", lambda: lambda path, top_k=3: [])
+    monkeypatch.setattr(llm_vision, "classify_image", lambda path: {
+        "categoria": "FAMIGLIA", "sottocategoria": "", "descrizione": "Foto di famiglia al parco",
+        "parole_chiave": ["famiglia", "parco"], "confidenza": 80, "errore": "",
+    })
+
+    content, error = extract_content(f, analyze_images=True, describe_images=True)
+    assert error is None
+    assert "Foto di famiglia al parco" in content
+    assert "categoria IA: FAMIGLIA" in content
+
+
+def test_image_content_skips_llm_description_when_disabled(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "foto.png"
+    _make_png(f)
+
+    monkeypatch.setattr(extractor, "_get_ocr_reader", lambda: type("R", (), {"readtext": lambda self, p, detail=0: []})())
+    monkeypatch.setattr(extractor, "_get_image_classifier", lambda: lambda path, top_k=3: [])
+
+    chiamato = []
+    monkeypatch.setattr(llm_vision, "classify_image", lambda path: chiamato.append(path) or {})
+
+    content, error = extract_content(f, analyze_images=True, describe_images=False)
+    assert error is None
+    assert chiamato == []  # describe_images=False: l'IA locale non va nemmeno interpellata
+
+
+def test_image_content_survives_llm_failure(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "foto.png"
+    _make_png(f)
+
+    monkeypatch.setattr(extractor, "_get_ocr_reader", lambda: type("R", (), {"readtext": lambda self, p, detail=0: ["testo"]})())
+    monkeypatch.setattr(extractor, "_get_image_classifier", lambda: lambda path, top_k=3: [])
+
+    def fallisce(path):
+        raise OSError("server IA locale non raggiungibile")
+
+    monkeypatch.setattr(llm_vision, "classify_image", fallisce)
+
+    content, error = extract_content(f, analyze_images=True, describe_images=True)
+    # Il fallimento della sola IA locale non deve far perdere OCR/EXIF già raccolti.
+    assert error is None
+    assert content.startswith("testo\n")
+
+
 def test_image_ocr_only_when_no_labels(tmp_path, monkeypatch):
     f = tmp_path / "foto.png"
     _make_png(f)
@@ -158,7 +236,7 @@ def test_image_ocr_only_when_no_labels(tmp_path, monkeypatch):
 
     content, error = extract_content(f, analyze_images=True)
     assert error is None
-    assert content == "testo trovato"
+    assert content.startswith("testo trovato\n")  # seguito dal tag EXIF, sempre presente
 
 
 def test_image_labels_only_when_no_ocr_text(tmp_path, monkeypatch):
@@ -174,7 +252,7 @@ def test_image_labels_only_when_no_ocr_text(tmp_path, monkeypatch):
 
     content, error = extract_content(f, analyze_images=True)
     assert error is None
-    assert content == "[soggetto: montagna]"
+    assert content.startswith("[soggetto: montagna]\n")  # seguito dal tag EXIF, sempre presente
 
 
 def test_image_ocr_runtime_error_is_non_fatal(tmp_path, monkeypatch):
@@ -190,7 +268,7 @@ def test_image_ocr_runtime_error_is_non_fatal(tmp_path, monkeypatch):
 
     content, error = extract_content(f, analyze_images=True)
     assert error is None
-    assert content == "[soggetto: montagna]"
+    assert content.startswith("[soggetto: montagna]\n")  # seguito dal tag EXIF, sempre presente
 
 
 def test_image_classifier_runtime_error_is_non_fatal(tmp_path, monkeypatch):
@@ -209,7 +287,7 @@ def test_image_classifier_runtime_error_is_non_fatal(tmp_path, monkeypatch):
 
     content, error = extract_content(f, analyze_images=True)
     assert error is None
-    assert content == "testo"
+    assert content.startswith("testo\n")  # seguito dal tag EXIF, sempre presente
 
 
 def test_image_missing_ocr_library_surfaces_friendly_error(tmp_path, monkeypatch):
