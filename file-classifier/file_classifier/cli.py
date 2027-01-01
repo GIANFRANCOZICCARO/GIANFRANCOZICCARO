@@ -289,6 +289,15 @@ def cmd_drives(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_verifica_ia(args: argparse.Namespace) -> int:
+    """Controlla se LM Studio/Ollama sono raggiungibili adesso e, per ogni
+    modello trovato, se legge le immagini (per decidere se --descrivi-immagini
+    è utilizzabile, e con quale modello)."""
+    from . import llm_vision
+    print(llm_vision.format_availability_report(llm_vision.list_available_models()))
+    return 0
+
+
 def cmd_classify(args: argparse.Namespace) -> int:
     with FileDatabase(args.db) as db:
         records = db.all_files()
@@ -808,6 +817,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_drives = sub.add_parser("drives", help="elenca i dischi/unità individuati sul sistema")
     p_drives.set_defaults(func=cmd_drives)
+
+    p_verifica_ia = sub.add_parser(
+        "verifica-ia",
+        help="controlla se LM Studio/Ollama sono raggiungibili e se i loro modelli leggono le immagini",
+    )
+    p_verifica_ia.set_defaults(func=cmd_verifica_ia)
 
     p_classify = sub.add_parser("classify", help="classifica i file indicizzati per argomento")
     p_classify.add_argument("--num-themes", type=int, default=None, help="numero di temi (default: automatico)")

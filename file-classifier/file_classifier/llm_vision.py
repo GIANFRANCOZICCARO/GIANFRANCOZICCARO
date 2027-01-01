@@ -19,13 +19,25 @@ import urllib.request
 from pathlib import Path
 
 LMSTUDIO_MODELS_URL = "http://localhost:1234/v1/models"
+LMSTUDIO_NATIVE_MODELS_URL = "http://localhost:1234/api/v0/models"
 LMSTUDIO_CHAT_URL = "http://localhost:1234/v1/chat/completions"
 OLLAMA_TAGS_URL = "http://localhost:11434/api/tags"
+OLLAMA_SHOW_URL = "http://localhost:11434/api/show"
 OLLAMA_GENERATE_URL = "http://localhost:11434/api/generate"
 
 CHECK_TIMEOUT = 3
 DEFAULT_TIMEOUT = 600
 IMAGE_MAX_SIDE = 512
+
+# Sottostringhe tipiche dei nomi dei modelli "con visione" (usate solo come
+# indizio di ripiego quando il server non dice esplicitamente se un modello
+# legge le immagini): non è una lista esaustiva, ma copre le famiglie più
+# diffuse su Ollama/LM Studio.
+_VISION_NAME_HINTS = (
+    "vision", "vl", "llava", "bakllava", "moondream", "minicpm-v", "cogvlm",
+    "qwen2-vl", "qwen2.5-vl", "qwen-vl", "pixtral", "internvl", "idefics",
+    "phi-3-vision", "phi3.5-vision", "gemma3", "llama3.2-vision", "fuyu",
+)
 
 CATEGORIE = [
     "PERSONE", "FAMIGLIA", "CANE_ANIMALI", "DOCUMENTI", "LIBRI_UNIVERSITA",
@@ -86,6 +98,17 @@ def _http_post_json(url: str, payload: dict, timeout: float) -> dict | None:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
+def _http_post_json_safe(url: str, payload: dict, timeout: float) -> dict | None:
+    """Come _http_post_json, ma non solleva mai eccezioni: ritorna None in
+    caso di qualunque errore (server non raggiungibile, risposta non JSON,
+    endpoint inesistente su versioni più vecchie). Usata per i controlli
+    diagnostici, dove un singolo probe fallito non deve bloccare gli altri."""
+    try:
+        return _http_post_json(url, payload, timeout)
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        return None
+
+
 def _lmstudio_models() -> list[str]:
     data = _http_get_json(LMSTUDIO_MODELS_URL, CHECK_TIMEOUT)
     if not data:
@@ -98,6 +121,95 @@ def _ollama_models() -> list[str]:
     if not data:
         return []
     return [m["name"] for m in data.get("models", []) if "name" in m]
+
+
+def _name_suggests_vision(model: str) -> bool:
+    nome = model.lower()
+    return any(hint in nome for hint in _VISION_NAME_HINTS)
+
+
+def _ollama_capabilities(model: str) -> list[str] | None:
+    """Elenco delle capacità dichiarate da Ollama per questo modello (es.
+    ['completion', 'vision']), o None se Ollama non è raggiungibile o non
+    le dichiara (versioni più vecchie)."""
+    data = _http_post_json_safe(OLLAMA_SHOW_URL, {"model": model}, CHECK_TIMEOUT)
+    if not data:
+        return None
+    capabilities = data.get("capabilities")
+    return capabilities if isinstance(capabilities, list) else None
+
+
+def _lmstudio_model_type(model: str) -> str | None:
+    """Il campo 'type' dell'API nativa di LM Studio per questo modello
+    ('vlm' per i modelli con visione, 'llm' per quelli solo testo), o None
+    se non determinabile (server non raggiungibile, API non disponibile in
+    versioni di LM Studio più vecchie, o modello non trovato)."""
+    data = _http_get_json(LMSTUDIO_NATIVE_MODELS_URL, CHECK_TIMEOUT)
+    if not data:
+        return None
+    for m in data.get("data", []):
+        if m.get("id") == model:
+            return m.get("type")
+    return None
+
+
+def model_vision_status(server: str, model: str) -> tuple[bool | None, str]:
+    """Se il modello indicato legge le immagini. Ritorna (esito, fonte):
+    esito è True/False se il server lo dichiara esplicitamente, None se non
+    determinabile con certezza (in tal caso si ripiega sul nome del
+    modello, con fonte 'nome' invece di 'server'); 'sconosciuto' se non si
+    può dire nulla nemmeno dal nome."""
+    if server == "ollama":
+        capabilities = _ollama_capabilities(model)
+        if capabilities is not None:
+            return ("vision" in capabilities), "server"
+    elif server == "lmstudio":
+        tipo = _lmstudio_model_type(model)
+        if tipo is not None:
+            return (tipo == "vlm"), "server"
+
+    if _name_suggests_vision(model):
+        return True, "nome"
+    return None, "sconosciuto"
+
+
+def list_available_models() -> list[dict]:
+    """Per ogni server IA locale raggiungibile adesso, i modelli disponibili
+    con l'esito di model_vision_status per ciascuno. Lista vuota se nessun
+    server risponde. Usata per il controllo 'Verifica IA locale'."""
+    risultati = []
+    for server, models in (("lmstudio", _lmstudio_models()), ("ollama", _ollama_models())):
+        for model in models:
+            vision, fonte = model_vision_status(server, model)
+            risultati.append({"server": server, "modello": model, "vision": vision, "fonte": fonte})
+    return risultati
+
+
+def format_availability_report(models: list[dict]) -> str:
+    """Il risultato di list_available_models in un testo leggibile, da
+    mostrare all'utente (CLI o GUI)."""
+    if not models:
+        return ("Nessun server IA locale raggiungibile (LM Studio su http://localhost:1234 "
+                "o Ollama su http://localhost:11434). Avvialo con un modello che legge le "
+                "immagini e riprova.")
+
+    righe = []
+    for m in models:
+        etichetta = {"lmstudio": "LM Studio", "ollama": "Ollama"}[m["server"]]
+        if m["vision"] is True:
+            esito = "SÌ, legge le immagini" + (" (dal nome, non confermato dal server)" if m["fonte"] == "nome" else "")
+        elif m["vision"] is False:
+            esito = "NO, solo testo"
+        else:
+            esito = "non determinabile"
+        righe.append(f"  - [{etichetta}] {m['modello']}: {esito}")
+
+    nessuno_con_visione = not any(m["vision"] for m in models)
+    intestazione = "Modelli trovati:\n"
+    piede = ("\n\nNessuno dei modelli trovati sembra leggere le immagini: scaricane uno "
+             "(es. llava, qwen2-vl, llama3.2-vision) per usare la descrizione con IA locale."
+             if nessuno_con_visione else "")
+    return intestazione + "\n".join(righe) + piede
 
 
 def detect_server() -> tuple[str, str] | None:

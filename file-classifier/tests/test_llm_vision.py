@@ -150,3 +150,90 @@ def test_classify_image_reports_error_on_network_failure(tmp_path, monkeypatch):
     result = llm_vision.classify_image(f, server="ollama", model="llava")
     assert "connessione rifiutata" in result["errore"]
     assert result["categoria"] == "DA_CONTROLLARE"
+
+
+def test_name_suggests_vision_recognizes_known_families():
+    assert llm_vision._name_suggests_vision("llava:13b") is True
+    assert llm_vision._name_suggests_vision("qwen2-vl-7b") is True
+    assert llm_vision._name_suggests_vision("llama3.2-vision:11b") is True
+    assert llm_vision._name_suggests_vision("mistral:7b") is False
+    assert llm_vision._name_suggests_vision("deepseek-coder") is False
+
+
+def test_model_vision_status_uses_ollama_capabilities(monkeypatch):
+    monkeypatch.setattr(llm_vision, "_http_post_json_safe",
+                         lambda url, payload, timeout: {"capabilities": ["completion", "vision"]})
+
+    vision, fonte = llm_vision.model_vision_status("ollama", "modello-qualsiasi")
+    assert vision is True
+    assert fonte == "server"
+
+
+def test_model_vision_status_ollama_text_only(monkeypatch):
+    monkeypatch.setattr(llm_vision, "_http_post_json_safe",
+                         lambda url, payload, timeout: {"capabilities": ["completion"]})
+
+    vision, fonte = llm_vision.model_vision_status("ollama", "mistral")
+    assert vision is False
+    assert fonte == "server"
+
+
+def test_model_vision_status_falls_back_to_name_when_ollama_unreachable(monkeypatch):
+    monkeypatch.setattr(llm_vision, "_http_post_json_safe", lambda url, payload, timeout: None)
+
+    vision, fonte = llm_vision.model_vision_status("ollama", "llava:13b")
+    assert vision is True
+    assert fonte == "nome"
+
+
+def test_model_vision_status_unknown_when_nothing_available(monkeypatch):
+    monkeypatch.setattr(llm_vision, "_http_post_json_safe", lambda url, payload, timeout: None)
+
+    vision, fonte = llm_vision.model_vision_status("ollama", "modello-sconosciuto")
+    assert vision is None
+    assert fonte == "sconosciuto"
+
+
+def test_model_vision_status_uses_lmstudio_native_api(monkeypatch):
+    monkeypatch.setattr(llm_vision, "_http_get_json", lambda url, timeout: {
+        "data": [{"id": "llava-1.5", "type": "vlm"}, {"id": "phi-3-mini", "type": "llm"}],
+    })
+
+    assert llm_vision.model_vision_status("lmstudio", "llava-1.5") == (True, "server")
+    assert llm_vision.model_vision_status("lmstudio", "phi-3-mini") == (False, "server")
+
+
+def test_list_available_models_combines_both_servers(monkeypatch):
+    monkeypatch.setattr(llm_vision, "_lmstudio_models", lambda: ["llava-1.5"])
+    monkeypatch.setattr(llm_vision, "_ollama_models", lambda: ["mistral:7b"])
+    monkeypatch.setattr(llm_vision, "model_vision_status", lambda server, model: (
+        (True, "server") if model == "llava-1.5" else (False, "server")
+    ))
+
+    risultati = llm_vision.list_available_models()
+    assert {"server": "lmstudio", "modello": "llava-1.5", "vision": True, "fonte": "server"} in risultati
+    assert {"server": "ollama", "modello": "mistral:7b", "vision": False, "fonte": "server"} in risultati
+
+
+def test_format_availability_report_no_server():
+    report = llm_vision.format_availability_report([])
+    assert "Nessun server IA locale raggiungibile" in report
+
+
+def test_format_availability_report_lists_models_and_warns_if_none_see_images():
+    models = [
+        {"server": "ollama", "modello": "mistral:7b", "vision": False, "fonte": "server"},
+    ]
+    report = llm_vision.format_availability_report(models)
+    assert "mistral:7b" in report
+    assert "NO, solo testo" in report
+    assert "Nessuno dei modelli trovati sembra leggere le immagini" in report
+
+
+def test_format_availability_report_mentions_vision_model_without_warning():
+    models = [
+        {"server": "ollama", "modello": "llava:13b", "vision": True, "fonte": "server"},
+    ]
+    report = llm_vision.format_availability_report(models)
+    assert "SÌ, legge le immagini" in report
+    assert "Nessuno dei modelli trovati" not in report

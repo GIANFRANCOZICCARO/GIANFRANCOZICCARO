@@ -193,6 +193,16 @@ comunque le immagini anche senza specificare `--immagini`.
   `http://localhost:11434` per Ollama), viene mostrato un avviso e
   l'indicizzazione prosegue normalmente, senza la descrizione IA (OCR,
   soggetto ed EXIF restano comunque salvati).
+- **Il modello deve leggere le immagini**: non tutti i modelli lo fanno
+  (un modello solo testo restituirebbe una risposta senza senso). Per
+  controllare prima quali modelli hai e se leggono le immagini:
+
+  ```bash
+  file-classifier verifica-ia
+  ```
+
+  Nella GUI, lo stesso controllo è disponibile dal pulsante "Verifica IA
+  locale" nella scheda **Dischi**.
 
 ```bash
 file-classifier --db archivio.db index /percorso/foto --immagini

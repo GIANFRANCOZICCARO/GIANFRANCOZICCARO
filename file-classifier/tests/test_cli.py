@@ -776,3 +776,16 @@ def test_index_descrivi_immagini_adds_llm_description_to_content(tmp_path, monke
 
 def test_resolve_describe_images_false_when_not_requested():
     assert cli._resolve_describe_images(False) == (False, None)
+
+
+def test_verifica_ia_prints_report(capsys, monkeypatch):
+    from file_classifier import llm_vision
+
+    monkeypatch.setattr(llm_vision, "list_available_models", lambda: [
+        {"server": "ollama", "modello": "llava:13b", "vision": True, "fonte": "server"},
+    ])
+
+    assert cli.main(["verifica-ia"]) == 0
+    out = capsys.readouterr().out
+    assert "llava:13b" in out
+    assert "SÌ, legge le immagini" in out

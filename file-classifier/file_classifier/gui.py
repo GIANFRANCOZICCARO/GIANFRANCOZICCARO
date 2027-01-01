@@ -587,6 +587,11 @@ class FileClassifierApp:
             "'Normale'. Se il server non è raggiungibile, prosegue senza (le "
             "altre informazioni non vanno perse).",
         ).pack(anchor="w", pady=(4, 0))
+        self._tip(self._register_action_widget(
+            ttk.Button(options, text="Verifica IA locale", command=self._verifica_ia_locale)
+        ), "Controlla se LM Studio o Ollama sono avviati adesso e, per ogni "
+           "modello trovato, se legge le immagini: utile prima di avviare "
+           "un'analisi lunga con 'Descrizione dettagliata con IA locale'.").pack(anchor="w", pady=(4, 0))
 
         buttons = ttk.Frame(tab)
         buttons.pack(fill="x", pady=6)
@@ -661,6 +666,18 @@ class FileClassifierApp:
 
     def _submit_all_drives(self) -> None:
         self._submit_drives(list(self._drive_statuses))
+
+    def _verifica_ia_locale(self) -> None:
+        from . import llm_vision
+
+        def work():
+            return llm_vision.format_availability_report(llm_vision.list_available_models())
+
+        def done(report):
+            self.log(report)
+            messagebox.showinfo("Verifica IA locale", report)
+
+        self.run_in_background(work, on_done=done, busy_message="Verifica IA locale in corso...")
 
     # ------------------------------------------------------------------
     # Tab: Indicizza
