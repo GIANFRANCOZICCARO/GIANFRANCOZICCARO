@@ -347,3 +347,85 @@ def test_subject_recognition_available_true_when_library_present(monkeypatch):
     import importlib.util
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
     assert extractor.subject_recognition_available() is True
+
+
+def test_document_text_content_includes_llm_classification_when_enabled(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "bolletta.txt"
+    f.write_text("Bolletta luce e gas, importo da pagare 120 euro", encoding="utf-8")
+
+    monkeypatch.setattr(llm_vision, "classify_document_text", lambda text, model=None: {
+        "categoria": "RICEVUTE_FATTURE", "sottocategoria": "bolletta", "descrizione": "Bolletta luce e gas",
+        "parole_chiave": ["bolletta", "luce", "gas"], "confidenza": 90, "errore": "",
+    })
+
+    content, error = extract_content(f, describe_documents=True)
+    assert error is None
+    assert "Bolletta luce e gas" in content
+    assert "categoria IA: RICEVUTE_FATTURE" in content
+
+
+def test_document_text_content_skips_llm_classification_when_disabled(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "bolletta.txt"
+    f.write_text("Bolletta luce e gas, importo da pagare 120 euro", encoding="utf-8")
+
+    called = []
+    monkeypatch.setattr(llm_vision, "classify_document_text", lambda text, model=None: called.append(1) or {})
+
+    content, error = extract_content(f, describe_documents=False)
+    assert error is None
+    assert "categoria IA" not in content
+    assert not called
+
+
+def test_document_content_survives_llm_failure(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "nota.txt"
+    f.write_text("una nota qualsiasi", encoding="utf-8")
+
+    def boom(text, model=None):
+        raise RuntimeError("server non raggiungibile")
+
+    monkeypatch.setattr(llm_vision, "classify_document_text", boom)
+
+    content, error = extract_content(f, describe_documents=True)
+    assert error is None
+    assert content == "una nota qualsiasi"
+
+
+def test_document_classification_skipped_for_non_document_extension(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "script.py"
+    f.write_text("print('ciao')", encoding="utf-8")
+
+    called = []
+    monkeypatch.setattr(llm_vision, "classify_document_text", lambda text, model=None: called.append(1) or {})
+
+    content, error = extract_content(f, describe_documents=True)
+    assert error is None
+    assert content == "print('ciao')"
+    assert not called
+
+
+def test_document_classification_passes_model_through(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "contratto.txt"
+    f.write_text("Contratto di locazione tra le parti", encoding="utf-8")
+
+    ricevuto = {}
+
+    def fake_classify(text, model=None):
+        ricevuto["model"] = model
+        return {"categoria": "CONTRATTI", "sottocategoria": "", "descrizione": "Contratto",
+                "parole_chiave": [], "confidenza": 70, "errore": ""}
+
+    monkeypatch.setattr(llm_vision, "classify_document_text", fake_classify)
+
+    extract_content(f, describe_documents=True, ia_model_documenti="qwen3:4b")
+    assert ricevuto["model"] == "qwen3:4b"

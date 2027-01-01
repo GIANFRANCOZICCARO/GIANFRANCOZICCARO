@@ -55,6 +55,11 @@ TEXT_EXTENSIONS = {
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".tiff", ".tif"}
 
+# Tipi di file su cui ha senso la classificazione del contenuto tramite IA
+# locale (documenti testuali "da archivio personale"): esclude di proposito
+# codice sorgente e altri TEXT_EXTENSIONS non pertinenti.
+DOCUMENT_EXTENSIONS_FOR_IA = {".pdf", ".docx", ".txt", ".md", ".rst", ".csv"}
+
 # Caricati una sola volta (modelli pesanti): si popolano al primo utilizzo.
 _ocr_reader = None
 _image_classifier = None
@@ -240,6 +245,21 @@ def _llm_description_tag(path: Path, model: str | None = None) -> str:
         return ""
 
 
+def _document_description_tag(text: str, model: str | None = None) -> str:
+    """Categoria/descrizione/parole chiave del contenuto di un documento
+    (PDF/DOCX/testo) via IA locale (LM Studio/Ollama), se raggiungibile.
+    'model', se indicato, forza l'uso di quel modello specifico. Non
+    solleva mai eccezioni: un documento non classificabile non deve far
+    fallire l'indicizzazione, che salva comunque il testo estratto."""
+    from . import llm_vision
+
+    try:
+        result = llm_vision.classify_document_text(text, model=model)
+        return llm_vision.format_tag(result)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _read_image_file(path: Path, describe_images: bool = False, ia_model: str | None = None) -> str:
     try:
         from PIL import Image  # noqa: F401 - verifica solo che Pillow sia installato
@@ -280,7 +300,8 @@ def _read_image_file(path: Path, describe_images: bool = False, ia_model: str | 
 
 
 def extract_content(path: Path, analyze_images: bool = False, describe_images: bool = False,
-                     ia_model: str | None = None) -> tuple[str | None, str | None]:
+                     ia_model: str | None = None, describe_documents: bool = False,
+                     ia_model_documenti: str | None = None) -> tuple[str | None, str | None]:
     """Ritorna (contenuto, errore). Uno dei due è sempre None."""
     ext = path.suffix.lower()
     try:
@@ -299,16 +320,23 @@ def extract_content(path: Path, analyze_images: bool = False, describe_images: b
     except Exception as exc:  # noqa: BLE001 - vogliamo comunque indicizzare i metadati
         return None, str(exc)
 
+    if describe_documents and ext in DOCUMENT_EXTENSIONS_FOR_IA and content and content.strip():
+        tag = _document_description_tag(content, model=ia_model_documenti)
+        if tag:
+            content = content + "\n" + tag
+
     if content is not None and len(content) > MAX_CONTENT_CHARS:
         content = content[:MAX_CONTENT_CHARS]
     return content, None
 
 
 def extract_file(path: Path, analyze_images: bool = False, describe_images: bool = False,
-                  ia_model: str | None = None) -> ExtractedFile:
+                  ia_model: str | None = None, describe_documents: bool = False,
+                  ia_model_documenti: str | None = None) -> ExtractedFile:
     stat = path.stat()
     content, error = extract_content(path, analyze_images=analyze_images, describe_images=describe_images,
-                                      ia_model=ia_model)
+                                      ia_model=ia_model, describe_documents=describe_documents,
+                                      ia_model_documenti=ia_model_documenti)
     return ExtractedFile(
         path=path,
         filename=path.name,

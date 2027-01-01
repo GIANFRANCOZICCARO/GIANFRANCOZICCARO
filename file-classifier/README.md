@@ -230,6 +230,40 @@ disco senza toccare/rileggere il resto:
 file-classifier --db archivio.db index /percorso/foto --solo-immagini
 ```
 
+### Classificazione dei documenti con IA locale (opzionale)
+
+Come per le immagini, anche il contenuto testuale dei documenti (PDF,
+Word, file di testo) può essere classificato da un'IA locale, con
+`--descrivi-documenti`:
+
+```bash
+file-classifier --db archivio.db index /percorso/documenti --descrivi-documenti
+```
+
+A differenza delle immagini, qui **non serve un modello "con visione"**:
+basta un modello solo testo già avviato su LM Studio/Ollama (es. `qwen3:4b`,
+`llama3.1`, `mistral`). Per ogni documento (estensioni `.pdf`, `.docx`,
+`.txt`, `.md`, `.rst`, `.csv`), l'IA restituisce una categoria (es.
+`BANCARI`, `CONTRATTI`, `RICEVUTE_FATTURE`, `LAVORO`, `UNIVERSITA_STUDIO`,
+`CORRISPONDENZA_PERSONALE`, `MODULI_BUROCRAZIA`, `SALUTE`), una breve
+descrizione e alcune parole chiave, aggiunte al contenuto indicizzato
+(quindi cercabili, e usate anche per i temi).
+
+Le stesse avvertenze di `--descrivi-immagini` valgono anche qui (più lento
+del semplice testo estratto, richiede LM Studio/Ollama già avviati, avvisa
+e prosegue senza se non raggiungibili) — con `--modello-ia-documenti` per
+forzare un modello specifico, esattamente come `--modello-ia`:
+
+```bash
+file-classifier --db archivio.db index /percorso/documenti --descrivi-documenti --modello-ia-documenti qwen3:4b
+file-classifier --db archivio.db sync --descrivi-documenti
+file-classifier --db archivio.db agente --descrivi-documenti
+```
+
+Nella GUI è la casella "+ Classifica documenti (PDF/DOCX/testo) con IA
+locale" (con il relativo campo "Modello IA documenti"), presente nelle
+schede Dischi, Indicizza e Sincronizza.
+
 Con `agente`, se non si specifica né `--immagini` né `--solo-immagini`
 sulla riga di comando, dopo aver scelto il disco (o 'tutti') viene chiesto
 interattivamente come procedere:

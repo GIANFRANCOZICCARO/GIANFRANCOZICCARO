@@ -1,10 +1,11 @@
-"""Descrizione dettagliata del contenuto delle immagini tramite un modello
-IA "con visione" che gira in locale via LM Studio o Ollama: nessun dato
-esce dal computer, ma a differenza di OCR/riconoscimento soggetto
-(extractor.py, sempre disponibili una volta installati gli extra
-'immagini') questa funzione richiede che LM Studio o Ollama siano già
-installati e avviati sul computer, con un modello che legge le immagini
-(es. llava, qualunque Gemma/Llama "vision") già caricato/scaricato.
+"""Descrizione dettagliata del contenuto di immagini e documenti tramite un
+modello IA che gira in locale via LM Studio o Ollama: nessun dato esce dal
+computer, ma a differenza di OCR/riconoscimento soggetto (extractor.py,
+sempre disponibili una volta installati gli extra 'immagini') questa
+funzione richiede che LM Studio o Ollama siano già installati e avviati sul
+computer. Per le immagini (classify_image) serve un modello che le legge
+(es. llava, qualunque Gemma/Llama "vision"); per i documenti
+(classify_document_text) basta un modello solo testo già caricato/scaricato.
 
 Usa solo la libreria standard (urllib) apposta per non aggiungere una
 nuova dipendenza esterna per una funzione opzionale."""
@@ -247,6 +248,52 @@ def find_server_for_model(model: str) -> str | None:
     return None
 
 
+CATEGORIE_DOCUMENTI = [
+    "IDENTITA", "BANCARI", "CONTRATTI", "RICEVUTE_FATTURE", "LAVORO",
+    "UNIVERSITA_STUDIO", "CORRISPONDENZA_PERSONALE", "MODULI_BUROCRAZIA",
+    "SALUTE", "ALTRO", "DA_CONTROLLARE",
+]
+
+TESTO_DOCUMENTO_MAX_CHARS = 4000
+
+
+def _prompt_documenti(testo: str) -> str:
+    return f"""Classifica questo documento per un archivio personale, in base al testo estratto.
+
+Rispondi SOLO con JSON valido.
+
+Scegli UNA categoria tra:
+{", ".join(CATEGORIE_DOCUMENTI)}
+
+Regole:
+IDENTITA = carta d'identità, passaporto, patente, codice fiscale.
+BANCARI = estratti conto, bonifici, carte di credito, investimenti.
+CONTRATTI = contratti di affitto, lavoro, acquisto, assicurazioni.
+RICEVUTE_FATTURE = scontrini, ricevute, fatture, bollette.
+LAVORO = buste paga, documenti aziendali, curriculum.
+UNIVERSITA_STUDIO = appunti, tesi, certificati di studio, pagelle.
+CORRISPONDENZA_PERSONALE = lettere, email stampate, messaggi personali.
+MODULI_BUROCRAZIA = moduli della pubblica amministrazione, autocertificazioni.
+SALUTE = referti medici, ricette, analisi cliniche.
+ALTRO = documento leggibile ma non classificabile nelle categorie sopra.
+DA_CONTROLLARE = se non sei sicuro.
+
+Testo del documento (estratto, può essere parziale):
+\"\"\"
+{testo}
+\"\"\"
+
+JSON:
+{{
+  "categoria": "UNA_CATEGORIA",
+  "sottocategoria": "breve",
+  "descrizione": "breve descrizione in italiano",
+  "parole_chiave": ["parola1", "parola2", "parola3"],
+  "confidenza": 0
+}}
+"""
+
+
 def _prepara_immagine_base64(path: Path, max_side: int = IMAGE_MAX_SIDE) -> str:
     from PIL import Image
 
@@ -305,6 +352,85 @@ def _chiedi_ollama(model: str, img_b64: str, timeout: float) -> str:
     }
     risposta = _http_post_json(OLLAMA_GENERATE_URL, payload, timeout)
     return risposta["response"]
+
+
+def _chiedi_lmstudio_testo(model: str, prompt: str, timeout: float) -> str:
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+        "max_tokens": 400,
+    }
+    risposta = _http_post_json(LMSTUDIO_CHAT_URL, payload, timeout)
+    return risposta["choices"][0]["message"]["content"]
+
+
+def _chiedi_ollama_testo(model: str, prompt: str, timeout: float) -> str:
+    payload = {
+        "model": model, "prompt": prompt,
+        "stream": False, "options": {"temperature": 0.1},
+    }
+    risposta = _http_post_json(OLLAMA_GENERATE_URL, payload, timeout)
+    return risposta["response"]
+
+
+def classify_document_text(text: str, server: str | None = None, model: str | None = None,
+                            timeout: float = DEFAULT_TIMEOUT) -> dict:
+    """Come classify_image, ma per il testo di un documento (PDF/DOCX/testo)
+    invece che per un'immagine: non serve un modello "con visione", va bene
+    anche un modello solo testo già avviato su LM Studio/Ollama. Ritorna
+    sempre un dizionario con categoria/sottocategoria/descrizione/
+    parole_chiave/confidenza/errore (errore vuoto in caso di successo): non
+    solleva mai eccezioni."""
+    if model is not None and server is None:
+        server = find_server_for_model(model)
+        if server is None:
+            return {**_ERRORE_RISULTATO, "errore": f"modello '{model}' non trovato né su LM Studio né su Ollama"}
+    elif server is None or model is None:
+        rilevato = detect_server()
+        if rilevato is None:
+            return {**_ERRORE_RISULTATO, "errore": "nessun server IA locale raggiungibile (LM Studio/Ollama)"}
+        server, model = rilevato
+
+    testo_troncato = text.strip()[:TESTO_DOCUMENTO_MAX_CHARS]
+    if not testo_troncato:
+        return {**_ERRORE_RISULTATO, "errore": "nessun testo da classificare"}
+
+    prompt = _prompt_documenti(testo_troncato)
+    try:
+        risposta = _chiedi_lmstudio_testo(model, prompt, timeout) if server == "lmstudio" \
+            else _chiedi_ollama_testo(model, prompt, timeout)
+    except TimeoutError:
+        return {**_ERRORE_RISULTATO, "errore": "timeout: il modello ha impiegato troppo tempo su questo documento"}
+    except Exception as exc:  # noqa: BLE001
+        return {**_ERRORE_RISULTATO, "errore": str(exc)}
+
+    dati = _estrai_json_da_testo(risposta)
+    if dati is None:
+        return {**_ERRORE_RISULTATO, "descrizione": risposta[:500], "errore": "risposta del modello non in formato JSON"}
+
+    categoria = str(dati.get("categoria", "DA_CONTROLLARE")).strip().upper()
+    if categoria not in CATEGORIE_DOCUMENTI:
+        categoria = "DA_CONTROLLARE"
+
+    parole_chiave = dati.get("parole_chiave", [])
+    if not isinstance(parole_chiave, list):
+        parole_chiave = [str(parole_chiave)] if parole_chiave else []
+    parole_chiave = [str(p).strip() for p in parole_chiave if str(p).strip()]
+
+    try:
+        confidenza = max(0, min(100, int(dati.get("confidenza", 0))))
+    except (TypeError, ValueError):
+        confidenza = 0
+
+    return {
+        "categoria": categoria,
+        "sottocategoria": str(dati.get("sottocategoria", "")).strip(),
+        "descrizione": str(dati.get("descrizione", "")).strip(),
+        "parole_chiave": parole_chiave,
+        "confidenza": confidenza,
+        "errore": "",
+    }
 
 
 def classify_image(path: Path, server: str | None = None, model: str | None = None,

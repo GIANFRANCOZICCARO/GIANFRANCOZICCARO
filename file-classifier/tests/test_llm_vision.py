@@ -276,3 +276,80 @@ def test_format_availability_report_mentions_vision_model_without_warning():
     report = llm_vision.format_availability_report(models)
     assert "SÌ, legge le immagini" in report
     assert "Nessuno dei modelli trovati" not in report
+
+
+def test_classify_document_text_returns_error_when_no_server(monkeypatch):
+    monkeypatch.setattr(llm_vision, "detect_server", lambda: None)
+
+    result = llm_vision.classify_document_text("un testo qualsiasi")
+    assert result["categoria"] == "DA_CONTROLLARE"
+    assert "raggiungibile" in result["errore"]
+
+
+def test_classify_document_text_returns_error_for_empty_text(monkeypatch):
+    monkeypatch.setattr(llm_vision, "detect_server", lambda: ("ollama", "qwen3:4b"))
+
+    result = llm_vision.classify_document_text("   ")
+    assert result["categoria"] == "DA_CONTROLLARE"
+    assert "nessun testo" in result["errore"]
+
+
+def test_classify_document_text_parses_valid_ollama_response(monkeypatch):
+    risposta_modello = json.dumps({
+        "categoria": "bancari", "sottocategoria": "estratto conto", "descrizione": "Estratto conto bancario",
+        "parole_chiave": ["banca", "conto", "saldo"], "confidenza": 85,
+    })
+
+    def fake_post(url, payload, timeout):
+        assert url == llm_vision.OLLAMA_GENERATE_URL
+        assert payload["model"] == "qwen3:4b"
+        assert "images" not in payload
+        return {"response": risposta_modello}
+
+    monkeypatch.setattr(llm_vision, "_http_post_json", fake_post)
+
+    result = llm_vision.classify_document_text("estratto conto gennaio", server="ollama", model="qwen3:4b")
+    assert result["categoria"] == "BANCARI"
+    assert result["sottocategoria"] == "estratto conto"
+    assert result["parole_chiave"] == ["banca", "conto", "saldo"]
+    assert result["errore"] == ""
+
+
+def test_classify_document_text_invalid_category_falls_back(monkeypatch):
+    risposta_modello = json.dumps({"categoria": "NON_ESISTE", "confidenza": 10})
+    monkeypatch.setattr(llm_vision, "_http_post_json",
+                         lambda url, payload, timeout: {"response": risposta_modello})
+
+    result = llm_vision.classify_document_text("testo", server="ollama", model="qwen3:4b")
+    assert result["categoria"] == "DA_CONTROLLARE"
+
+
+def test_classify_document_text_with_explicit_model_resolves_server(monkeypatch):
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: "lmstudio")
+    monkeypatch.setattr(llm_vision, "_http_post_json",
+                         lambda url, payload, timeout: {"choices": [{"message": {"content": '{"categoria": "LAVORO"}'}}]})
+
+    result = llm_vision.classify_document_text("busta paga di dicembre", model="qwen-text")
+    assert result["categoria"] == "LAVORO"
+
+
+def test_classify_document_text_with_unknown_explicit_model_reports_error(monkeypatch):
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: None)
+
+    result = llm_vision.classify_document_text("testo", model="modello-fantasma")
+    assert "modello-fantasma" in result["errore"]
+    assert "non trovato" in result["errore"]
+
+
+def test_classify_document_text_truncates_long_text(monkeypatch):
+    testo_lungo = "parola " * 5000
+    catturato = {}
+
+    def fake_post(url, payload, timeout):
+        catturato["prompt"] = payload["prompt"]
+        return {"response": '{"categoria": "ALTRO"}'}
+
+    monkeypatch.setattr(llm_vision, "_http_post_json", fake_post)
+
+    llm_vision.classify_document_text(testo_lungo, server="ollama", model="qwen3:4b")
+    assert len(catturato["prompt"]) < len(testo_lungo)

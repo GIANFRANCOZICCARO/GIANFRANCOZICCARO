@@ -840,6 +840,116 @@ def test_resolve_describe_images_with_model_not_found(monkeypatch):
     assert "verifica-ia" in avviso
 
 
+def test_index_descrivi_documenti_adds_llm_classification_to_content(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "bolletta.txt").write_text("Bolletta luce, importo 80 euro", encoding="utf-8")
+    monkeypatch.setattr(llm_vision, "is_available", lambda: True)
+    monkeypatch.setattr(llm_vision, "classify_document_text", lambda text, model=None: {
+        "categoria": "RICEVUTE_FATTURE", "sottocategoria": "", "descrizione": "Bolletta della luce",
+        "parole_chiave": ["bolletta", "luce"], "confidenza": 80, "errore": "",
+    })
+    db_path = tmp_path / "db.sqlite"
+
+    assert cli.main(["--db", str(db_path), "index", str(source), "--descrivi-documenti"]) == 0
+
+    with FileDatabase(db_path) as db:
+        record = db.all_files()[0]
+        assert "Bolletta della luce" in record.content
+        assert "categoria IA: RICEVUTE_FATTURE" in record.content
+
+
+def test_index_modello_ia_documenti_is_passed_through(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "nota.txt").write_text("una nota qualsiasi", encoding="utf-8")
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: "ollama")
+
+    modelli_usati = []
+
+    def fake_classify(text, model=None):
+        modelli_usati.append(model)
+        return {"categoria": "ALTRO", "sottocategoria": "", "descrizione": "", "parole_chiave": [], "confidenza": 0, "errore": ""}
+
+    monkeypatch.setattr(llm_vision, "classify_document_text", fake_classify)
+    db_path = tmp_path / "db.sqlite"
+
+    assert cli.main(["--db", str(db_path), "index", str(source),
+                      "--descrivi-documenti", "--modello-ia-documenti", "qwen3:4b"]) == 0
+
+    assert modelli_usati == ["qwen3:4b"]
+
+
+def test_index_modello_ia_documenti_not_found_skips_classification(tmp_path, capsys, monkeypatch):
+    from file_classifier import llm_vision
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "nota.txt").write_text("una nota qualsiasi", encoding="utf-8")
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: None)
+    db_path = tmp_path / "db.sqlite"
+
+    assert cli.main(["--db", str(db_path), "index", str(source),
+                      "--descrivi-documenti", "--modello-ia-documenti", "modello-fantasma"]) == 0
+    err = capsys.readouterr().err
+    assert "modello-fantasma" in err
+    assert "non risulta tra i modelli disponibili" in err
+
+    with FileDatabase(db_path) as db:
+        record = db.all_files()[0]
+        assert "categoria IA:" not in (record.content or "")
+
+
+def test_reindex_with_descrivi_documenti_retries_previously_unclassified_document(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "nota.txt").write_text("una nota qualsiasi", encoding="utf-8")
+    db_path = tmp_path / "db.sqlite"
+
+    assert cli.main(["--db", str(db_path), "index", str(source)]) == 0
+    with FileDatabase(db_path) as db:
+        record = db.all_files()[0]
+        assert "categoria IA:" not in (record.content or "")
+
+    monkeypatch.setattr(llm_vision, "is_available", lambda: True)
+    monkeypatch.setattr(llm_vision, "classify_document_text", lambda text, model=None: {
+        "categoria": "ALTRO", "sottocategoria": "", "descrizione": "Una nota", "parole_chiave": [],
+        "confidenza": 30, "errore": "",
+    })
+    assert cli.main(["--db", str(db_path), "index", str(source), "--descrivi-documenti"]) == 0
+
+    with FileDatabase(db_path) as db:
+        record = db.all_files()[0]
+        assert "categoria IA: ALTRO" in record.content
+
+
+def test_resolve_describe_documents_false_when_not_requested():
+    assert cli._resolve_describe_documents(False) == (False, None)
+
+
+def test_resolve_describe_documents_with_model_found(monkeypatch):
+    from file_classifier import llm_vision
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: "ollama")
+
+    assert cli._resolve_describe_documents(True, "qwen3:4b") == (True, None)
+
+
+def test_resolve_describe_documents_with_model_not_found(monkeypatch):
+    from file_classifier import llm_vision
+    monkeypatch.setattr(llm_vision, "find_server_for_model", lambda model: None)
+
+    attivo, avviso = cli._resolve_describe_documents(True, "modello-inesistente")
+    assert attivo is False
+    assert "modello-inesistente" in avviso
+    assert "verifica-ia" in avviso
+
+
 def test_verifica_ia_prints_report(capsys, monkeypatch):
     from file_classifier import llm_vision
 
