@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .imagenet_labels_it import translate_label
+
 MAX_CONTENT_CHARS = 200_000
 
 # Cartelle di sistema/dell'ambiente, inutili da indicizzare e, nel caso di
@@ -177,17 +179,19 @@ def _ocr_text(path: Path) -> str:
 
 def _image_subject_labels(path: Path, top_k: int = 3) -> list[str]:
     """Le top_k etichette più probabili per il soggetto dell'immagine
-    (classificazione visiva generica su ImageNet). Lista vuota se non
-    determinabile; solleva RuntimeError solo se manca la libreria."""
+    (classificazione visiva generica su ImageNet), tradotte in italiano.
+    Lista vuota se non determinabile; solleva RuntimeError solo se manca
+    la libreria."""
     try:
         predict = _get_image_classifier()
     except ImportError as exc:
         raise RuntimeError(f"supporto riconoscimento immagini non disponibile: {_IMMAGINI_HINT}") from exc
 
     try:
-        return predict(path, top_k=top_k)
+        labels = predict(path, top_k=top_k)
     except Exception:
         return []
+    return [translate_label(label) for label in labels]
 
 
 def _read_image_file(path: Path) -> str:

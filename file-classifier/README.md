@@ -151,9 +151,11 @@ file):
   di documenti, screenshot) viene letto e trattato come testo normale.
 - **Riconoscimento del soggetto**: un modello generico (addestrato su
   ImageNet) indovina 2-3 etichette per quello che si vede nella foto (es.
-  "cane", "spiaggia", "fattura"), anche senza testo scritto. Sono etichette
-  generiche in inglese, non una descrizione accurata: utili per
-  raggruppare, non per un catalogo fotografico dettagliato.
+  "cane", "spiaggia", "fattura"), anche senza testo scritto, tradotte in
+  italiano (il modello le produce in inglese: sono etichette generiche,
+  non una descrizione accurata — utili per raggruppare, non per un
+  catalogo fotografico dettagliato. Se una singola etichetta non ha una
+  traduzione nota resta in inglese, invece di sparire).
 
 ```bash
 file-classifier --db archivio.db index /percorso/foto --immagini

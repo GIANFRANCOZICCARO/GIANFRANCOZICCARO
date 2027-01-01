@@ -127,6 +127,24 @@ def test_image_combines_ocr_and_subject_labels(tmp_path, monkeypatch):
     assert "[soggetto: cane, gatto]" in content
 
 
+def test_image_subject_labels_are_translated_to_italian(tmp_path, monkeypatch):
+    f = tmp_path / "foto.png"
+    _make_png(f)
+
+    class FakeReader:
+        def readtext(self, path, detail=0):
+            return []
+
+    monkeypatch.setattr(extractor, "_get_ocr_reader", lambda: FakeReader())
+    # Etichette come restituite davvero dal modello (inglese, da ImageNet).
+    monkeypatch.setattr(extractor, "_get_image_classifier",
+                         lambda: lambda path, top_k=3: ["golden retriever", "laptop", "espresso"])
+
+    content, error = extract_content(f, analyze_images=True)
+    assert error is None
+    assert "[soggetto: golden retriever, computer portatile, caffè espresso]" in content
+
+
 def test_image_ocr_only_when_no_labels(tmp_path, monkeypatch):
     f = tmp_path / "foto.png"
     _make_png(f)
