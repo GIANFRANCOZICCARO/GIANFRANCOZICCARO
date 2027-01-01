@@ -11,7 +11,8 @@ servizi esterni.
 
 1. **`index`** — scansiona una cartella (o, con `--all-drives`, tutti i
    dischi/unità individuati sul sistema) ricorsivamente, estrae il testo dai
-   file (txt, md, csv, json, sorgenti di codice, PDF, DOCX, PPTX, ecc.) e salva
+   file (txt, md, csv, json, sorgenti di codice, PDF, DOCX, PPTX, ODT/ODS/ODP di
+   LibreOffice, ecc.) e salva
    nel database: nome file, percorso, dimensione, data di modifica, hash del
    contenuto e testo estratto. **Rilanciandolo sullo stesso disco/cartella**,
    i file già indicizzati e non cambiati (stessa data di modifica e
@@ -30,7 +31,7 @@ servizi esterni.
    dedicata (`file_keywords`), così da poterle interrogare singolarmente.
 
    **Limiti dell'estrazione del contenuto**: solo i tipi di file elencati
-   sopra (testo semplice, PDF, DOCX, PPTX) vengono letti per default. Le
+   sopra (testo semplice, PDF, DOCX, PPTX, ODT/ODS/ODP) vengono letti per default. Le
    **immagini** (JPG, PNG, ecc.) sono classificate solo in base al nome del
    file, a meno di attivare l'analisi opzionale del contenuto (OCR +
    riconoscimento del soggetto — vedi la sezione dedicata più sotto). I
@@ -73,8 +74,9 @@ pip install -e .
 
 Dipendenze: `scikit-learn`, `numpy` (classificazione), `pypdf` (PDF),
 `python-docx` (DOCX), `python-pptx` (PPTX), `psutil` (individuazione dei
-dischi). I tipi di testo semplice (txt, md, csv, codice, ecc.) non
-richiedono librerie aggiuntive.
+dischi). I tipi di testo semplice (txt, md, csv, codice, ecc.) e i
+documenti OpenDocument di LibreOffice (ODT/ODS/ODP) non richiedono
+librerie aggiuntive (lette con zipfile/xml della libreria standard).
 
 Per analizzare anche il **contenuto delle immagini** (opzionale, pesante —
 vedi la sezione dedicata più sotto):
@@ -244,7 +246,8 @@ file-classifier --db archivio.db index /percorso/documenti --descrivi-documenti
 A differenza delle immagini, qui **non serve un modello "con visione"**:
 basta un modello solo testo già avviato su LM Studio/Ollama (es. `qwen3:4b`,
 `llama3.1`, `mistral`). Per ogni documento (estensioni `.pdf`, `.docx`,
-`.pptx`, `.txt`, `.md`, `.rst`, `.csv`), l'IA restituisce una categoria (es.
+`.pptx`, `.odt`, `.ods`, `.odp`, `.txt`, `.md`, `.rst`, `.csv`), l'IA
+restituisce una categoria (es.
 `BANCARI`, `CONTRATTI`, `RICEVUTE_FATTURE`, `LAVORO`, `UNIVERSITA_STUDIO`,
 `CORRISPONDENZA_PERSONALE`, `MODULI_BUROCRAZIA`, `SALUTE`), una breve
 descrizione e alcune parole chiave, aggiunte al contenuto indicizzato

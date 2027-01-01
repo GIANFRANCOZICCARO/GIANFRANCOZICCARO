@@ -477,3 +477,56 @@ def test_document_text_content_includes_llm_classification_for_pptx(tmp_path, mo
     assert error is None
     assert "Bilancio annuale" in content
     assert "categoria IA: LAVORO" in content
+
+
+def _make_odt(path: Path, text: str = "Bilancio annuale 2024") -> None:
+    import zipfile
+
+    content_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                          xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body>
+    <office:text>
+      <text:p>{text}</text:p>
+    </office:text>
+  </office:body>
+</office:document-content>
+"""
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+        zf.writestr("content.xml", content_xml)
+
+
+def test_extract_odt_file(tmp_path: Path):
+    f = tmp_path / "bilancio.odt"
+    _make_odt(f)
+
+    content, error = extract_content(f)
+    assert error is None
+    assert "Bilancio annuale 2024" in content
+
+
+def test_extract_odt_invalid_zip_surfaces_friendly_error(tmp_path: Path):
+    f = tmp_path / "rotto.odt"
+    f.write_bytes(b"non e' uno zip valido")
+
+    content, error = extract_content(f)
+    assert content is None
+    assert "OpenDocument" in error
+
+
+def test_document_text_content_includes_llm_classification_for_odt(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "bilancio.odt"
+    _make_odt(f)
+
+    monkeypatch.setattr(llm_vision, "classify_document_text", lambda text, model=None: {
+        "categoria": "LAVORO", "sottocategoria": "bilancio", "descrizione": "Bilancio annuale",
+        "parole_chiave": ["bilancio", "2024"], "confidenza": 75, "errore": "",
+    })
+
+    content, error = extract_content(f, describe_documents=True)
+    assert error is None
+    assert "Bilancio annuale 2024" in content
+    assert "categoria IA: LAVORO" in content

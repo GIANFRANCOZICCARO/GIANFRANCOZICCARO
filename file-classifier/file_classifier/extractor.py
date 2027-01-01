@@ -58,7 +58,11 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".tiff", "
 # Tipi di file su cui ha senso la classificazione del contenuto tramite IA
 # locale (documenti testuali "da archivio personale"): esclude di proposito
 # codice sorgente e altri TEXT_EXTENSIONS non pertinenti.
-DOCUMENT_EXTENSIONS_FOR_IA = {".pdf", ".docx", ".pptx", ".txt", ".md", ".rst", ".csv"}
+DOCUMENT_EXTENSIONS_FOR_IA = {
+    ".pdf", ".docx", ".pptx", ".odt", ".ods", ".odp", ".txt", ".md", ".rst", ".csv",
+}
+
+ODF_EXTENSIONS = {".odt", ".ods", ".odp"}
 
 # Caricati una sola volta (modelli pesanti): si popolano al primo utilizzo.
 _ocr_reader = None
@@ -126,6 +130,34 @@ def _read_docx_file(path: Path) -> str:
 
     document = docx.Document(str(path))
     return "\n".join(paragraph.text for paragraph in document.paragraphs)
+
+
+_ODF_TEXT_NS = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+
+
+def _read_odf_file(path: Path) -> str:
+    """Testo di un documento OpenDocument (LibreOffice/OpenOffice: .odt
+    Writer, .ods Calc, .odp Impress). Sono file ZIP con un 'content.xml'
+    interno: usa solo le librerie standard (zipfile/xml), senza bisogno di
+    una libreria esterna apposita (odfpy non installa in modo affidabile
+    con i toolchain Python più recenti)."""
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    try:
+        with zipfile.ZipFile(path) as archive:
+            with archive.open("content.xml") as fh:
+                root = ET.parse(fh).getroot()
+    except (zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+        raise RuntimeError(f"file OpenDocument non valido o danneggiato: {exc}") from exc
+
+    parts = []
+    for elem in root.iter():
+        if elem.tag in (f"{_ODF_TEXT_NS}p", f"{_ODF_TEXT_NS}h"):
+            text = "".join(elem.itertext())
+            if text.strip():
+                parts.append(text)
+    return "\n".join(parts)
 
 
 def _read_pptx_file(path: Path) -> str:
@@ -339,6 +371,8 @@ def extract_content(path: Path, analyze_images: bool = False, describe_images: b
             content = _read_docx_file(path)
         elif ext == ".pptx":
             content = _read_pptx_file(path)
+        elif ext in ODF_EXTENSIONS:
+            content = _read_odf_file(path)
         elif ext in IMAGE_EXTENSIONS and analyze_images:
             content = _read_image_file(path, describe_images=describe_images, ia_model=ia_model)
         else:
