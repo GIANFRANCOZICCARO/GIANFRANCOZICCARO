@@ -41,7 +41,7 @@ pause
 endlocal & set "PROJECT_DIR=%PROJECT_DIR%" & set "VENV_PYTHON=%VENV_PYTHON%" & exit /b 1
 
 :check_deps
-"%VENV_PYTHON%" -c "import file_classifier, psutil, sklearn, pypdf, docx" >nul 2>&1
+"%VENV_PYTHON%" -c "import file_classifier, psutil, sklearn, pypdf, docx, pptx" >nul 2>&1
 if not errorlevel 1 goto :setup_ok
 
 echo [file-classifier] Installazione delle dipendenze in corso ^(solo la prima volta, puo' richiedere qualche minuto^)...

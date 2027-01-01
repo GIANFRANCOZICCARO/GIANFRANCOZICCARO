@@ -429,3 +429,51 @@ def test_document_classification_passes_model_through(tmp_path, monkeypatch):
 
     extract_content(f, describe_documents=True, ia_model_documenti="qwen3:4b")
     assert ricevuto["model"] == "qwen3:4b"
+
+
+def _make_pptx(path: Path) -> None:
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+    textbox = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(2))
+    textbox.text_frame.text = "Bilancio annuale 2024"
+    presentation.save(str(path))
+
+
+def test_extract_pptx_file(tmp_path: Path):
+    f = tmp_path / "bilancio.pptx"
+    _make_pptx(f)
+
+    content, error = extract_content(f)
+    assert error is None
+    assert "Bilancio annuale 2024" in content
+
+
+def test_pptx_missing_library_surfaces_friendly_error(tmp_path, monkeypatch):
+    f = tmp_path / "bilancio.pptx"
+    _make_pptx(f)
+
+    monkeypatch.setitem(sys.modules, "pptx", None)
+
+    content, error = extract_content(f)
+    assert content is None
+    assert "pptx" in error.lower() or "PPTX" in error
+
+
+def test_document_text_content_includes_llm_classification_for_pptx(tmp_path, monkeypatch):
+    from file_classifier import llm_vision
+
+    f = tmp_path / "bilancio.pptx"
+    _make_pptx(f)
+
+    monkeypatch.setattr(llm_vision, "classify_document_text", lambda text, model=None: {
+        "categoria": "LAVORO", "sottocategoria": "bilancio", "descrizione": "Bilancio annuale",
+        "parole_chiave": ["bilancio", "2024"], "confidenza": 75, "errore": "",
+    })
+
+    content, error = extract_content(f, describe_documents=True)
+    assert error is None
+    assert "Bilancio annuale" in content
+    assert "categoria IA: LAVORO" in content

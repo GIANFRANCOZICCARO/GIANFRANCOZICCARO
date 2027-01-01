@@ -58,7 +58,7 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".tiff", "
 # Tipi di file su cui ha senso la classificazione del contenuto tramite IA
 # locale (documenti testuali "da archivio personale"): esclude di proposito
 # codice sorgente e altri TEXT_EXTENSIONS non pertinenti.
-DOCUMENT_EXTENSIONS_FOR_IA = {".pdf", ".docx", ".txt", ".md", ".rst", ".csv"}
+DOCUMENT_EXTENSIONS_FOR_IA = {".pdf", ".docx", ".pptx", ".txt", ".md", ".rst", ".csv"}
 
 # Caricati una sola volta (modelli pesanti): si popolano al primo utilizzo.
 _ocr_reader = None
@@ -126,6 +126,30 @@ def _read_docx_file(path: Path) -> str:
 
     document = docx.Document(str(path))
     return "\n".join(paragraph.text for paragraph in document.paragraphs)
+
+
+def _read_pptx_file(path: Path) -> str:
+    try:
+        from pptx import Presentation
+    except ImportError as exc:
+        raise RuntimeError(
+            "supporto PPTX non disponibile: installare il pacchetto 'python-pptx'"
+        ) from exc
+
+    presentation = Presentation(str(path))
+    parts = []
+    for slide in presentation.slides:
+        for shape in slide.shapes:
+            if shape.has_text_frame and shape.text_frame.text.strip():
+                parts.append(shape.text_frame.text)
+            if shape.has_table:
+                for row in shape.table.rows:
+                    for cell in row.cells:
+                        if cell.text.strip():
+                            parts.append(cell.text)
+        if slide.has_notes_slide and slide.notes_slide.notes_text_frame.text.strip():
+            parts.append(slide.notes_slide.notes_text_frame.text)
+    return "\n".join(parts)
 
 
 _IMMAGINI_HINT = "installare gli extra 'immagini' (pip install -e \".[immagini]\")"
@@ -313,6 +337,8 @@ def extract_content(path: Path, analyze_images: bool = False, describe_images: b
             content = _read_pdf_file(path)
         elif ext == ".docx":
             content = _read_docx_file(path)
+        elif ext == ".pptx":
+            content = _read_pptx_file(path)
         elif ext in IMAGE_EXTENSIONS and analyze_images:
             content = _read_image_file(path, describe_images=describe_images, ia_model=ia_model)
         else:
